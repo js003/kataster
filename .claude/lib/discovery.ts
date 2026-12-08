@@ -31,8 +31,10 @@ import * as research from "./research.ts";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Obj = Record<string, any>;
 
-export const ROOT = resolve(import.meta.dirname, "..", "..");
-const SKILLS = join(ROOT, ".claude", "skills");
+export { ROOT, TOOL_ROOT } from "./root.ts";
+import { ROOT, TOOL_ROOT } from "./root.ts";
+// Schemas ship with the tooling; the project only holds data.
+const SKILLS = join(TOOL_ROOT, ".claude", "skills");
 export const EVENTS_FILE = join(ROOT, "docs", "domain", "events.yaml");
 const EVENTS_SCHEMA = join(SKILLS, "event-storming", "schema", "events.schema.json");
 const EVENT_STORMING_MD = join(ROOT, "docs", "domain", "event-storming.md");

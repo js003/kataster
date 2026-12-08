@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**Kataster in a home repository (first step).** Kataster can stay installed in one repository and work on the
+Kataster project of another one. Without the new option nothing changes.
+
+- Scripts take `--repo <dir>` (or `KATASTER_REPO`); the installation is where the script lies, the project is
+  `<dir>`, which must hold `.claude/project.json`. `kataster --repo <dir> q …` and `kataster lint-story --repo <dir>`
+  do the same through the CLI. `export-run` keeps its own `--repo`.
+- The hooks validate and protect a file in the project it belongs to (the nearest `.claude/project.json` up to its
+  git work tree) and leave a repository without Kataster alone.
+- The bash guard follows `cd <dir>` and `git -C <dir>`: `git -C <dir> push --force` is now blocked (it was not
+  before, also in a normal installation), and the default branch of the repository a push goes to is protected.
+- `/feature` and `/review-stories` say how to work on a project in another repository.
+- Not yet: the marathon, worker, backlog sync, metrics transcripts and the installer (`init --home`) know nothing of
+  it; the code check and project checks hooks stay silent for a file of another repository.
+
 ## 0.13.0 – 2026-12-08
 
 A minor release with what the first real adopt marathon showed: the plan starts with the domain, a package too large

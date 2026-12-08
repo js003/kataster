@@ -15,22 +15,17 @@
  *     of the `## Editorial changes` section and adds at least one entry `- YYYY-MM-DD: <what changed>` to it. The
  *     decision itself never changes this way; a changed decision is a new ADR.
  */
+// First import: it picks the file's project before `discovery.ts` fixes ROOT (see lib/hook-input.ts).
+import { filePath, input, project } from "../lib/hook-input.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { rel, ROOT } from "../lib/discovery.ts";
+import { rel } from "../lib/discovery.ts";
 
 const GENERATED = new Set(["docs/stories/BACKLOG.md", "docs/stories/DONE.md", "docs/domain/event-storming.md"]);
 
-let data: Record<string, any>;
-try {
-  data = JSON.parse(readFileSync(0, "utf8"));
-} catch {
-  process.exit(0);
-}
-const ti = data.tool_input ?? {};
-const fp: unknown = ti.file_path;
-if (typeof fp !== "string" || !fp) process.exit(0);
-const path = isAbsolute(fp) ? fp : join(data.cwd || ROOT, fp);
+if (!input || !filePath || project === null || typeof input.tool_input?.file_path !== "string") process.exit(0);
+const data = input;
+const ti = data.tool_input;
+const path = filePath;
 const r = rel(path);
 
 /** The dated entries of the `## Editorial changes` section, in order. */

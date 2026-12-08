@@ -22,6 +22,12 @@ command (the `metrics` skill explains it): `grilling` (steps 1–2b), `event-sto
 report shares this cost. On the `continue-story` route, use the story's feature (or `ST-NNN` when it has none); the
 bug path has no slug – mark `story-writing` and `review-stories` on the bug story once it exists.
 
+**Another repository.** When the project is not the repository this session runs in (Kataster installed once in a
+home repository), first get the project's path the way this repository's `AGENTS.md` says – never guess it, and ask
+when it is unclear which project is meant. Then add `--repo <path>` to every `node .claude/skills/…` call, read and
+write every project file (`docs/`, `CONTEXT.md`, `.claude/project.json`) below that path, and name the path to every
+subagent you start.
+
 ## 0. Intake – when the argument is a reference
 
 A reference is `ST-NNN`, `#123`, `PROJ-123`, a GitHub/Jira URL, or a Jira issue passed with `--from <issue.json>`.

@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT } from "../lib/discovery.ts";
+import { ROOT, TOOL_ROOT } from "../lib/discovery.ts";
 import { appBin, isCode, readMarathonState } from "../lib/engineering.ts";
 import { changedPaths } from "../lib/git.ts";
 
@@ -51,7 +51,7 @@ if (vitest) {
 }
 
 // Project-owned checks from docs/engineering/checks.yaml (boundaries, architecture tests, …).
-const project = spawnSync(process.execPath, [join(ROOT, ".claude", "hooks", "project-check.ts"), "--phase", "stop"], {
+const project = spawnSync(process.execPath, [join(TOOL_ROOT, ".claude", "hooks", "project-check.ts"), "--phase", "stop"], {
   cwd: ROOT,
   encoding: "utf8",
   timeout: 120_000,

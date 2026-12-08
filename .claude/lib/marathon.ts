@@ -941,7 +941,7 @@ export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, story
 /** Whether `docs/architecture/repo-map.json` is behind the repository; null when the project keeps no map. */
 export function repoMapStale(root = d.ROOT): boolean | null {
   if (!existsSync(join(root, "docs", "architecture", "repo-map.json"))) return null;
-  const script = join(root, ".claude", "skills", "adopt", "scripts", "repo-map.ts");
+  const script = join(d.TOOL_ROOT, ".claude", "skills", "adopt", "scripts", "repo-map.ts");
   if (!existsSync(script)) return null;
   const r = spawnSync(process.execPath, [script, "--check"], { cwd: root, encoding: "utf8" });
   return r.status !== 0;

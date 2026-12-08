@@ -7,24 +7,18 @@
  *                             since the last commit (engineering workflow); on success BACKLOG.md is re-rendered
  * - docs/research/*.md      → format and expiry metadata (README and `_`-prefixed files are skipped)
  * Exit 2 + stderr = Claude gets the errors back and has to fix them.
+ *
+ * The file's own project is validated, also when Kataster is installed elsewhere (`lib/hook-input.ts`, imported
+ * first); a file in a repository without Kataster is left alone.
  */
-import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { filePath, project } from "../lib/hook-input.ts";
 import * as d from "../lib/discovery.ts";
 import * as e from "../lib/engineering.ts";
 import * as research from "../lib/research.ts";
 import { writeGapRegister } from "../lib/gaps.ts";
 
-let data: d.Obj;
-try {
-  data = JSON.parse(readFileSync(0, "utf8"));
-} catch {
-  process.exit(0);
-}
-
-const fp: unknown = data.tool_input?.file_path;
-if (typeof fp !== "string" || !fp) process.exit(0);
-const path = isAbsolute(fp) ? fp : join(data.cwd || d.ROOT, fp);
+if (!filePath || project === null) process.exit(0);
+const path = filePath;
 const rel = d.rel(path);
 
 const report = new d.Report();

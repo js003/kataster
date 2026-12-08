@@ -78,7 +78,7 @@ run("research sources", node, [join(disc, "research", "scripts", "research-check
 run("repository map", node, [join(disc, "adopt", "scripts", "repo-map.ts"), "--check"], true);
 run("path-scoped rules", node, [join(disc, "adopt", "scripts", "rule-doc.ts"), "--check"], true);
 run("gap register", node, [join(disc, "adopt", "scripts", "gap-register.ts"), "--check"], true);
-run("project checks", node, [join(d.ROOT, ".claude", "hooks", "project-check.ts"), "--phase", "stop"]);
+run("project checks", node, [join(d.TOOL_ROOT, ".claude", "hooks", "project-check.ts"), "--phase", "stop"]);
 run("scenario ↔ test traceability", node, [join(here, "check-scenarios.ts")]);
 run("domain ID traceability", node, [join(here, "check-commands.ts")]);
 run("glossary language", node, [join(here, "check-language.ts")], true);

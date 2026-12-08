@@ -173,5 +173,13 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   never `max`; table in the README, checked by `test/agent-settings.test.mjs`). A project overrides only these two
   through `agents` in `project.json`: `src/agent-settings.mjs` renders them into the file as `copyWorkflowDirs` copies
   it, so the manifest hash is the hash of what was written. OpenCode agents carry no model – it needs a provider.
+- **Home repository:** `lib/root.ts` is the one place that names the project root (`ROOT`: `--repo`, else
+  `KATASTER_REPO`, else the installation) and the installation (`TOOL_ROOT`: schemas, scripts, hooks). Every lib
+  re-exports `ROOT` from it; a path into the payload uses `TOOL_ROOT`, never `ROOT`. `--repo` is taken out of
+  `process.argv` before a script parses it, except for `export-run.ts` (`OWN_REPO_OPTION`), whose `--repo` means
+  the repository a session committed to. A hook that reads a file path imports `lib/hook-input.ts` **first** – ES
+  modules are evaluated in import order and `ROOT` is fixed when `root.ts` is – and does nothing when
+  `project === null`. `bash-guard.ts` follows `cd`/`git -C`. Not covered yet: state, lease, metrics transcripts, the
+  installer; `test/home-repo.test.mjs` holds what is.
 - The installer prunes the retired workflow files named in `OBSOLETE` (only manifest-tracked, unmodified ones), so a
   removed agent disappears on upgrade without touching optional extras or user files.

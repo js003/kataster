@@ -11,9 +11,10 @@
  * cycle, because discovery.ts reads the backlog configuration to validate mirrored stories.
  */
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
-export const ROOT = resolve(import.meta.dirname, "..", "..");
+export { ROOT } from "./root.ts";
+import { ROOT } from "./root.ts";
 
 export type BacklogProvider = "local" | "github" | "jira";
 

@@ -28,6 +28,8 @@ Usage:
   kataster --help
 
 Options:
+  --repo <dir>          q, lint-story: work on the Kataster project in <dir>, with the installation found from
+                        here (Kataster installed once in a home repository)
   --brownfield          Existing codebase: start with /adopt (default when code is found)
   --greenfield          New project: start with /bootstrap
   --name <name>         Project name (default: directory name)
@@ -287,6 +289,35 @@ const LINT_STORY = join(".claude", "skills", "user-stories", "scripts", "lint-st
 const EXPORT_RUN = join(".claude", "skills", "metrics", "export", "export-run.ts");
 const QUERY = join(".claude", "skills", "domain-model", "scripts", "q.ts");
 
+const ROOT_LIB = join(".claude", "lib", "root.ts");
+
+/**
+ * Takes the global `--repo <dir>` out of `argv`: the Kataster project a script works on, while the installation is
+ * found from the working directory. Null when it is not given.
+ */
+function takeRepo(argv) {
+  const at = argv.findIndex((a) => a === "--repo" || a.startsWith("--repo="));
+  if (at === -1) return null;
+  const value = argv[at] === "--repo" ? argv[at + 1] : argv[at].slice("--repo=".length);
+  if (!value || value.startsWith("-")) throw new Error("--repo needs a directory.");
+  argv.splice(at, argv[at] === "--repo" ? 2 : 1);
+  if (argv.some((a) => a === "--repo" || a.startsWith("--repo="))) throw new Error("--repo is given twice.");
+  const dir = resolve(value);
+  if (!existsSync(join(dir, ".claude", "project.json"))) {
+    throw new Error(`--repo: ${dir} holds no Kataster project (missing .claude/project.json) – run \`kataster init\` there first.`);
+  }
+  return dir;
+}
+
+/** The environment of a script run on `repo`; refuses an installation that would ignore it and work on itself. */
+function repoEnv(root, repo) {
+  if (!repo) return process.env;
+  if (!existsSync(join(root, ROOT_LIB))) {
+    throw new Error(`The Kataster installation in ${root} predates --repo (missing ${ROOT_LIB}) – run \`kataster upgrade\` there first.`);
+  }
+  return { ...process.env, KATASTER_REPO: repo };
+}
+
 /** Nearest directory that has the given script installed (the repository of the given file, or an ancestor). */
 function findInstallRoot(start, script = LINT_STORY) {
   let dir = resolve(start);
@@ -318,12 +349,12 @@ function exportRun(args) {
  * exporter it runs the installed copy, in the repository that holds it, so a relative path in an argument never
  * matters: `q` takes IDs and words only.
  */
-function query(args) {
+function query(args, repo = null) {
   const root = findInstallRoot(process.cwd(), QUERY);
   if (!root) {
     throw new Error(`No Kataster installation with \`q\` found here (missing ${QUERY}) – run \`kataster init\` or \`kataster upgrade\` in this repository first.`);
   }
-  const r = spawnSync(process.execPath, [join(root, QUERY), ...args], { cwd: root, stdio: "inherit" });
+  const r = spawnSync(process.execPath, [join(root, QUERY), ...args], { cwd: root, stdio: "inherit", env: repoEnv(root, repo) });
   process.exitCode = r.status ?? 1;
 }
 
@@ -331,9 +362,10 @@ function query(args) {
  * `kataster lint-story [ST-NNN|file]` – delegates to the installed spec linter. Deterministic: the same checks
  * the hook, `/review-stories` and `verify.ts` run, without an LLM.
  */
-function lintStory(options) {
+function lintStory(options, repo = null) {
   const arg = options._[1];
-  const root = findInstallRoot(arg && arg.endsWith(".md") ? arg : (arg && /^ST-/i.test(arg) ? process.cwd() : (arg || process.cwd())));
+  // With --repo the story lives in that project, the installation is the one found from here.
+  const root = findInstallRoot(repo ? process.cwd() : arg && arg.endsWith(".md") ? arg : (arg && /^ST-/i.test(arg) ? process.cwd() : (arg || process.cwd())));
   if (!root) {
     throw new Error("No Kataster installation found (missing .claude/skills/user-stories/scripts/lint-story.ts) – run `kataster init` first.");
   }
@@ -341,7 +373,7 @@ function lintStory(options) {
   const args = [script];
   if (arg) args.push(arg.endsWith(".md") ? resolve(arg) : arg);
   if (options.json) args.push("--json");
-  const r = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });
+  const r = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit", env: repoEnv(root, repo) });
   process.exitCode = r.status ?? 1;
 }
 
@@ -687,8 +719,13 @@ function doctor(options) {
 export async function main(argv) {
   // The exporter parses its own arguments (`--session <id>` is no option of the installer).
   if (argv[0] === "export-run") return exportRun(argv.slice(1));
+  argv = [...argv];
+  const repo = takeRepo(argv);
+  if (argv[0] === "export-run") {
+    throw new Error("export-run has a --repo of its own (the repository the session committed to) – write it after export-run.");
+  }
   // `q` parses its own arguments (`--status` and `--find` are no installer options).
-  if (argv[0] === "q") return query(argv.slice(1));
+  if (argv[0] === "q") return query(argv.slice(1), repo);
   const options = parse(argv);
   if (options.help || argv.length === 0) {
     console.log(HELP);
@@ -699,9 +736,12 @@ export async function main(argv) {
     return;
   }
   const command = options._[0];
+  if (repo && command !== "lint-story") {
+    throw new Error(`--repo works with q and lint-story; ${command} takes the directory as its argument.`);
+  }
   if (command === "init") return init(options);
   if (command === "upgrade") return upgrade(options);
-  if (command === "lint-story") return lintStory(options);
+  if (command === "lint-story") return lintStory(options, repo);
   if (command === "doctor") return doctor(options);
   throw new Error(`Unknown command '${command}'. Try --help.`);
 }

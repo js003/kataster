@@ -17,7 +17,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { ROOT } from "../../../lib/config.ts";
+import { TOOL_ROOT } from "../../../lib/root.ts";
 import type { Adapter, WaitEvent } from "../../../lib/metrics.ts";
 import { readEvents, totalTokens } from "../../../lib/metrics.ts";
 import { claudeAdapter, findTranscript } from "../../../lib/metrics-claude.ts";
@@ -152,7 +152,7 @@ function waitEvents(): WaitEvent[] {
 function generatorVersion(): string {
   for (const [file, ok] of [[join(".claude", "install.json"), () => true], ["package.json", (j: Record<string, unknown>) => j.name === "kataster"]] as const) {
     try {
-      const json = JSON.parse(readFileSync(join(ROOT, file), "utf8")) as Record<string, unknown>;
+      const json = JSON.parse(readFileSync(join(TOOL_ROOT, file), "utf8")) as Record<string, unknown>;
       if (typeof json.version === "string" && ok(json)) return json.version;
     } catch {
       // not there – try the next one

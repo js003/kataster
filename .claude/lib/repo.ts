@@ -21,7 +21,8 @@ import { ignoredDirs } from "./git.ts";
 import { graphLabel, graphOrigin, graphToolLabel, queryToolGraph, type ToolGraph } from "./toolgraph.ts";
 import { classifyPackageRoles, clusterSlices, packageConcepts, sourceFiles, type PackageRole, type SliceSuggestion } from "./slices.ts";
 
-export const ROOT = resolve(import.meta.dirname, "..", "..");
+export { ROOT } from "./root.ts";
+import { ROOT } from "./root.ts";
 export const REPO_MAP_JSON = join("docs", "architecture", "repo-map.json");
 export const REPO_MAP_MD = join("docs", "architecture", "repo-map.md");
 export const REPO_BEGIN = "<!-- kataster:repo:begin -->";
@@ -991,7 +992,7 @@ export function renderRepoMapMarkdown(map: RepoMap): string {
   return out.join("\n");
 }
 
-export function rootBlock(map: RepoMap, root = resolve(import.meta.dirname, "..", "..")): string {
+export function rootBlock(map: RepoMap, root = ROOT): string {
   const profile = readProfile(root);
   const commands = isObject(profile?.commands) ? profile.commands : {};
   const command = (key: string): string => (typeof commands[key] === "string" ? commands[key] : "");

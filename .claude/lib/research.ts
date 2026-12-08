@@ -15,7 +15,8 @@ import { basename, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { loadResearchConfig, type Obj, type ResearchConfig } from "./config.ts";
 
-export const ROOT = resolve(import.meta.dirname, "..", "..");
+export { ROOT } from "./root.ts";
+import { ROOT } from "./root.ts";
 export const RESEARCH_DIR = join(ROOT, "docs", "research");
 
 export type ResearchStatus = "valid" | "expired" | "missing" | "invalid";

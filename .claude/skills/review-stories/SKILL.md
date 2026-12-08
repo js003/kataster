@@ -11,6 +11,10 @@ There is no simulated role play. The domain, architecture and testability decisi
 the event storming; the **spec linter** now checks mechanically that the story carries them. The user approves; the
 agent does not approve on their behalf.
 
+**Another repository.** When the stories live in another repository than this session's (Kataster installed once in
+a home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when it is unclear.
+Add `--repo <path>` to every `node .claude/skills/…` call below and read and write the stories below that path.
+
 0. **Metrics**: mark the review with `node .claude/skills/metrics/scripts/story-metrics.ts mark <target> review-stories
    start` and `… end` after the wrap-up (step 9), each as its own command. Target: `feature:<slug>` when every
    selected story has the same `feature`, otherwise mark each story's own lint-and-fix round on its `ST-NNN` (one

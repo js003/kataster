@@ -26,7 +26,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ROOT } from "./config.ts";
+import { TOOL_ROOT } from "./root.ts";
 import { schemaErrors } from "./json-schema.ts";
 import type { Interval, RecordedStream, Step, Tokens, WaitReason } from "./metrics.ts";
 import { addTokens, clip as clipIntervals, measure, mergeIntervals, subtract, zeroTokens } from "./metrics.ts";
@@ -37,7 +37,7 @@ import { commitsOf } from "./run-commits.ts";
 
 export const RUN_FORMAT = "kataster.run";
 export const RUN_VERSION = 2;
-export const RUN_SCHEMA = join(ROOT, ".claude", "skills", "metrics", "schema", "run-export.schema.json");
+export const RUN_SCHEMA = join(TOOL_ROOT, ".claude", "skills", "metrics", "schema", "run-export.schema.json");
 
 /** What stands where the path of a private harness file was. */
 export const HARNESS_FILE = "<harness-file>";

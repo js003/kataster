@@ -13,34 +13,60 @@
  *
  * Provider and tool names are matched generically; a project that uses something else can extend the lists below
  * without touching the logic.
+ *
+ * The repository a command works in is followed through `cd <dir>` and `git -C <dir>`: its default branch and its
+ * `.env` files count, not the ones of the directory the session started in (Kataster installed in a home
+ * repository). A repository without Kataster protects `main`/`master`.
  */
+import { input, projectDir } from "../lib/hook-input.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { ROOT } from "../lib/discovery.ts";
 import { segments } from "../lib/shell.ts";
 
-let data: Record<string, any>;
-try {
-  data = JSON.parse(readFileSync(0, "utf8"));
-} catch {
-  process.exit(0);
-}
-const cmd: unknown = data.tool_input?.command;
+const cmd: unknown = input?.tool_input?.command;
 if (typeof cmd !== "string" || !cmd) process.exit(0);
+const startDir: string = typeof input?.cwd === "string" && input.cwd ? input.cwd : ROOT;
 
 function block(msg: string): never {
   process.stderr.write(`Blocked: ${msg} If this is really intended, ask the user to run it themselves.\n`);
   process.exit(2);
 }
 
-/** The protected branch: the project's default branch, plus the usual names. */
-function defaultBranch(): string {
+/** The protected branch of the repository `dir` lies in: its project's default branch, plus the usual names. */
+function defaultBranch(dir: string): string {
+  const project = projectDir(dir);
+  if (project === null) return "main";
   try {
-    const profile = JSON.parse(readFileSync(join(ROOT, ".claude", "project.json"), "utf8"));
+    const profile = JSON.parse(readFileSync(join(project, ".claude", "project.json"), "utf8"));
     return String(profile.repo?.defaultBranch ?? "main");
   } catch {
     return "main";
   }
+}
+
+/** A directory argument as the shell sees it: `~` is the home directory, anything else is relative to `from`. */
+function dirArg(from: string, arg: string): string {
+  if (arg === "~" || arg.startsWith("~/")) return join(homedir(), arg.slice(1));
+  return resolve(from, arg);
+}
+
+/** Git options that take the next word as their value. */
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
+
+/** The subcommand of a `git …` call and the directory it works in (`-C` adds up like `cd`); null when no git runs. */
+function gitCall(words: string[], dir: string): { sub: string; dir: string } | null {
+  const at = words.findIndex((w) => basename(w) === "git");
+  if (at === -1) return null;
+  for (let i = at + 1; i < words.length; i += 1) {
+    const w = words[i];
+    if (GIT_VALUE_OPTIONS.has(w)) {
+      if (w === "-C" && words[i + 1] !== undefined) dir = dirArg(dir, words[i + 1]);
+      i += 1;
+    } else if (!w.startsWith("-")) return { sub: w, dir };
+  }
+  return null;
 }
 
 const LOCAL_DB = /(localhost|127\.0\.0\.1|\[::1\]|@db:|@postgres:|\.local\b)/;
@@ -66,12 +92,13 @@ const DESTRUCTIVE_DB = [
 /** Commands that only print or record their arguments – a DROP TABLE in their text is not executed. */
 const TEXT_ONLY = new Set(["echo", "printf", "git", "gh", "cat", "grep", "rg", "true", ":"]);
 
-/** DATABASE_URL the command would use: inline assignment, else the project's .env files, else the environment. */
-function databaseUrl(): string {
+/** DATABASE_URL the command would use: inline assignment, else the .env files of the repository `dir` lies in, else the environment. */
+function databaseUrl(dir: string): string {
   const inline = /\b(?:DATABASE_URL|POSTGRES_URL)=("[^"]*"|'[^']*'|\S+)/.exec(cmd as string)?.[1];
   if (inline) return inline;
+  const project = projectDir(dir) ?? dir;
   for (const f of [".env.local", ".env.development.local", ".env"]) {
-    const p = join(ROOT, f);
+    const p = join(project, f);
     if (!existsSync(p)) continue;
     const m = /^\s*(?:DATABASE_URL|POSTGRES_URL)\s*=\s*(.+)$/m.exec(readFileSync(p, "utf8"));
     if (m) return m[1];
@@ -79,10 +106,18 @@ function databaseUrl(): string {
   return process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? "";
 }
 
-for (const { masked, raw, head } of segments(cmd)) {
-  if (/\bgit\s+push\b/.test(masked)) {
+// The directory the next segment runs in; `cd` moves it for the segments after it (`cd ../repo && git push`).
+let dir = startDir;
+for (const { masked, raw, head, words } of segments(cmd)) {
+  if (head === "cd") {
+    const target = words.slice(words.indexOf("cd") + 1).find((w) => !w.startsWith("-"));
+    dir = target === undefined ? homedir() : dirArg(dir, target);
+    continue;
+  }
+  const git = gitCall(words, dir);
+  if (/\bgit\s+push\b/.test(masked) || git?.sub === "push") {
     if (/(\s--force(?!-with-lease)\b|\s-f\b|\s\+\S+)/.test(masked)) block("force push.");
-    const branch = defaultBranch();
+    const branch = defaultBranch(git?.dir ?? dir);
     if (/--force-with-lease/.test(masked) && new RegExp(`\\b(${branch}|main|master)\\b`).test(masked))
       block(`force push onto ${branch}.`);
   }
@@ -92,7 +127,7 @@ for (const { masked, raw, head } of segments(cmd)) {
   }
 
   const destructive = !TEXT_ONLY.has(head) && DESTRUCTIVE_DB.some((re) => re.test(raw));
-  if (destructive && !LOCAL_DB.test(raw) && !LOCAL_DB.test(databaseUrl())) {
+  if (destructive && !LOCAL_DB.test(raw) && !LOCAL_DB.test(databaseUrl(dir))) {
     block("destructive database command and the target database is not clearly local.");
   }
 }
