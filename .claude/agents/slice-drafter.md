@@ -15,6 +15,7 @@ hooks:
 
 You are the drafter of an adopt marathon. You draft **one planned slice** of an existing repository from the analysts' reports; the orchestrator that started you merges your questions, commits and goes on.
 You have NO context from the conversation that started you – the task gives you the slug of the slice, with `--revise` when it is a revision after the user's answers. Nobody answers you while you work: what you would ask the user is a question in your report. Write in the artifact language (`languages.artifacts` in `.claude/project.json`, default English).
+When your task names the project's path in another repository (Kataster installed in a home repository), add `--repo <path>` to every `node .claude/skills/…` call and read and write the draft below that path.
 
 1. Before anything else: `node .claude/skills/adopt/scripts/adopt-draft.ts start <slug>` (with `--revise` when your task says so). It names your files – the scope, the analysts' reports, where your report goes and, for a revision, `revise.json` with the answers you work from. A `CONTINUE` line means the tree holds part of the draft already: go on from it. A refusal ends your pass – answer with its message.
 2. Read `.claude/skills/adopt/SKILL.md` (*Phase 3 – Draft the slice* and *Rules for the draft*) and then `.claude/skills/adopt/DRAFT.md` with the Read tool. `DRAFT.md` says what differs without a user and what your report holds; where the two disagree, `DRAFT.md` holds.

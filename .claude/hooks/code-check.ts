@@ -4,22 +4,18 @@
  * Runs Prettier and ESLint (--fix) from the app's node_modules on that one file, if they are installed.
  * Remaining lint errors (incl. module boundary violations) are returned to Claude (exit 2).
  * Tooling in .claude/ and docs are not application code and are skipped.
+ *
+ * The file's own project is checked – its node_modules, its root as the working directory – also when Kataster is
+ * installed elsewhere (`lib/hook-input.ts`, imported first); a file in a repository without Kataster is left alone.
  */
+// First import: it picks the file's project before `discovery.ts` fixes ROOT (see lib/hook-input.ts).
+import { filePath, project } from "../lib/hook-input.ts";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
 import { rel, ROOT } from "../lib/discovery.ts";
 import { appBin, isCode } from "../lib/engineering.ts";
 
-let data: Record<string, any>;
-try {
-  data = JSON.parse(readFileSync(0, "utf8"));
-} catch {
-  process.exit(0);
-}
-const fp: unknown = data.tool_input?.file_path;
-if (typeof fp !== "string" || !fp) process.exit(0);
-const r = rel(isAbsolute(fp) ? fp : join(data.cwd || ROOT, fp));
+if (!filePath || project === null) process.exit(0);
+const r = rel(filePath);
 if (r.startsWith("/") || r.startsWith(".claude/") || r.startsWith("docs/")) process.exit(0);
 
 const prettier = appBin("prettier");

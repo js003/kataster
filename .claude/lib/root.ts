@@ -54,7 +54,7 @@ function fail(message: string): never {
 export function projectRootError(dir: string, source: string): string | null {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return `${source}: ${dir} is not a directory.`;
   if (!existsSync(join(dir, ".claude", "project.json"))) {
-    return `${source}: ${dir} holds no Kataster project (missing .claude/project.json) – run \`kataster init\` there first.`;
+    return `${source}: ${dir} holds no Kataster project (missing .claude/project.json) – run \`kataster init\` there first (\`kataster init --data\` for a project of a home repository).`;
   }
   return null;
 }

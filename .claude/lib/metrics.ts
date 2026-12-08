@@ -5,6 +5,9 @@
  *
  *   - **Markers** (`mark <target> <phase> start|end`) and **wait events** (permission prompts, questions) are local
  *     working data in `.claude/state/metrics/` of the main checkout – shared by every git worktree, never committed.
+ *     It is the checkout of the installation, where the sessions run and the hooks write: installed into a home
+ *     repository (`--repo`, `KATASTER_REPO`), the markers of every project are kept there, and each marker names its
+ *     project (`project`), so a session's state stays in one place.
  *   - **Usage** is read where the harness keeps it: the Claude Code transcripts (JSONL) or the OpenCode database. A
  *     harness adapter (`metrics-claude.ts`, `metrics-opencode.ts`) turns it into the same `Stream` shape.
  *   - **Entries** – the result – are appended to `docs/stories/metrics/<target>.json` and committed with the story.
@@ -17,15 +20,20 @@
  * story's numbers hold only what was marked for it – except what a worker does between its phases, which stays on its
  * story. Each message is counted once.
  *
+ * Home repository: the transcripts are found by session id, wherever the session ran (Claude: any directory under
+ * `~/.claude/projects/`; OpenCode: one database), and the entries go to the project the marker names (`root`). A
+ * session's pot goes to its project when all its markers name one; otherwise to the installation.
+ *
  * Entries store raw tokens and the harness's own cost (`harnessCostUsd`) only. The price table and the split of
  * feature-level spec cost across stories are applied by the report, so both can change later.
  *
  * No imports from discovery.ts: the hooks load this file, and they must work before `npm install --prefix .claude`.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ROOT } from "./config.ts";
+import { TOOL_ROOT } from "./root.ts";
 
 // --------------------------------------------------------------------------
 // Vocabulary
@@ -247,6 +255,12 @@ export interface Marker {
   transcript?: string;
   /** The checkout the marker was set in (a worktree has its own `docs/stories/metrics/`). */
   root: string;
+  /**
+   * Home repository only: the main checkout of the project when it is not the installation (`--repo`,
+   * `KATASTER_REPO`). Markers of several projects share the installation's state; a pass is opened and closed within
+   * one project. Missing in markers set in the project itself, and in every marker written before.
+   */
+  project?: string;
 }
 
 export type WaitKind = "permission.asked" | "permission.replied" | "question.asked" | "question.replied";
@@ -260,17 +274,37 @@ export interface WaitEvent {
   id: string;
 }
 
+/** The main checkout of the repository `dir` is in (itself when it is one, or not in git at all). */
+function mainCheckout(dir: string): string {
+  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dir, encoding: "utf8", timeout: 5000 });
+  const common = r.status === 0 ? r.stdout.trim() : "";
+  return common && basename(common) === ".git" ? dirname(common) : dir;
+}
+
 /**
- * The shared state directory: `.claude/state/metrics/` of the *main* checkout, so markers set in a git worktree and
- * wait events logged by the hooks (which always run in the main checkout) end up in one place.
+ * The shared state directory: `.claude/state/metrics/` of the *main* checkout of the installation, so markers set in
+ * a git worktree and wait events logged by the hooks (which always run in the main checkout) end up in one place.
+ * Installed into the project, that is the project's; installed into a home repository, the home's – where the
+ * sessions run, whichever project they work on.
  */
 export function stateDir(): string {
   const override = process.env.KATASTER_METRICS_STATE;
   if (override) return override;
-  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: ROOT, encoding: "utf8", timeout: 5000 });
-  const common = r.status === 0 ? r.stdout.trim() : "";
-  const main = common && basename(common) === ".git" ? dirname(common) : ROOT;
-  return join(main, ".claude", "state", "metrics");
+  return join(mainCheckout(TOOL_ROOT), ".claude", "state", "metrics");
+}
+
+/**
+ * A marker's `project`: the real path of the project's main checkout when it is not the installation (home
+ * repository) – the same string from the main checkout and from every worktree; else none.
+ */
+export function markerProject(root = ROOT): string | undefined {
+  if (root === TOOL_ROOT) return undefined;
+  const main = mainCheckout(root);
+  try {
+    return realpathSync(main);
+  } catch {
+    return main;
+  }
 }
 
 const markersFile = (dir: string): string => join(dir, "markers.jsonl");
@@ -308,7 +342,10 @@ export function callerMarker(caller: string | null, target: string, phase: strin
   const harness = caller.slice(0, at);
   if (harness !== "claude-code" && harness !== "opencode") return null;
   if (!normalizeTarget(target) || !isPhase(phase)) return null;
-  return { ts, target, phase, edge, harness, session: caller.slice(at + 1), agent: "main", agentType: "main", root };
+  const marker: Marker = { ts, target, phase, edge, harness, session: caller.slice(at + 1), agent: "main", agentType: "main", root };
+  const project = markerProject(root);
+  if (project) marker.project = project;
+  return marker;
 }
 
 export const readMarkers = (dir = stateDir()): Marker[] => readJsonl<Marker>(markersFile(dir));
@@ -562,6 +599,8 @@ export interface Pass {
   endedBy: string | null;
   /** Checkout to write the entries to. */
   root: string;
+  /** The start marker's `project` (home repository); an `end` closes only a pass of its own project. */
+  project?: string;
 }
 
 export interface Located {
@@ -582,10 +621,12 @@ export function buildPasses(located: Located[]): { passes: Pass[]; warnings: str
   const open = (p: Pass) => p.end === null;
   for (const { marker: m, key } of sorted) {
     const ts = Date.parse(m.ts);
-    const same = (p: Pass) => open(p) && p.target === m.target && p.phase === m.phase;
+    const same = (p: Pass) => open(p) && p.target === m.target && p.phase === m.phase && p.project === m.project;
     if (m.edge === "start") {
       if (passes.some((p) => same(p) && p.owner === key)) continue;
-      passes.push({ id: `${key}|${m.target}|${m.phase}|${m.ts}`, target: m.target, phase: m.phase, start: ts, end: null, owner: key, streams: new Set([key]), endedBy: null, root: m.root });
+      const pass: Pass = { id: `${key}|${m.target}|${m.phase}|${m.ts}`, target: m.target, phase: m.phase, start: ts, end: null, owner: key, streams: new Set([key]), endedBy: null, root: m.root };
+      if (m.project) pass.project = m.project;
+      passes.push(pass);
       continue;
     }
     const pick = (list: Pass[]) => list.sort((a, b) => b.start - a.start)[0];
@@ -775,6 +816,7 @@ export function unassignedEntries(
   markers: Located[],
   since: number,
   until: number,
+  potRoot = ROOT,
 ): { target: string; root: string; entries: Entry[] }[] {
   type Slot = { root: string; rows: { stream: Stream; message: UsageMessage }[]; time: Map<string, { agentMs: number; userWaitMs: number }> };
   const byTarget = new Map<string, Slot>();
@@ -793,7 +835,7 @@ export function unassignedEntries(
 
   for (const s of runStreams) {
     const owner = ownStory(s);
-    const { target, root } = owner ?? { target: UNASSIGNED, root: ROOT };
+    const { target, root } = owner ?? { target: UNASSIGNED, root: potRoot };
     for (const m of s.messages) {
       if (m.ts <= since || m.ts > until) continue;
       if (assignPass(s, m.ts, ctx.passesOf, ctx.streams)) continue;
@@ -906,6 +948,16 @@ function runsOf(located: Located[], keys: Set<string>): Map<string, { harness: H
   return runs;
 }
 
+/**
+ * Where a run's pot goes: the collecting checkout, as always – unless every marker of the run names a project (a
+ * session of a home repository): then that project, or the installation when the session worked on several.
+ */
+function potRootOf(markers: Located[]): string {
+  const projects = new Set(markers.map((l) => l.marker.project));
+  if (!markers.length || projects.has(undefined)) return ROOT;
+  return projects.size === 1 ? [...projects][0]! : TOOL_ROOT;
+}
+
 function write(result: CollectResult, root: string, target: string, phase: string, entries: Entry[]): void {
   const n = appendEntries(root, target, entries);
   if (n) result.written.push({ target, phase, entries: n });
@@ -918,7 +970,7 @@ export function collectPass(endMarker: Marker, col: Collector): CollectResult {
   const { passes, warnings } = buildPasses(located);
   result.warnings.push(...warnings);
   const endTs = Date.parse(endMarker.ts);
-  const pass = passes.find((p) => p.end === endTs && p.target === endMarker.target && p.phase === endMarker.phase);
+  const pass = passes.find((p) => p.end === endTs && p.target === endMarker.target && p.phase === endMarker.phase && p.project === endMarker.project);
   if (!pass) return result;
   const streams = loadRuns(runsOf(located, pass.streams), col, located, result.warnings);
   const ctx = context(streams, passes);
@@ -982,7 +1034,8 @@ export function collectRuns(col: Collector, opts: { runs?: string[]; stale?: boo
       }
     }
     const since = finalized[run] ?? 0;
-    for (const pot of unassignedEntries(runStreams, ctx, located.filter((l) => l.run === run), since, until)) {
+    const runMarkers = located.filter((l) => l.run === run);
+    for (const pot of unassignedEntries(runStreams, ctx, runMarkers, since, until, potRootOf(runMarkers))) {
       write(result, pot.root, pot.target, UNASSIGNED, pot.entries);
     }
     withLock(finalizedFile(col.dir), () => {

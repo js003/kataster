@@ -38,6 +38,10 @@ of truth lives:
 offline work intact. You may create and edit stories there; publish them through the sync. A change made in the
 tracker is pulled into the mirror.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call and read and write the mirror below that path.
+
 ## Running a sync
 
 - empty or `status` → `backlog-status.ts`: what is linked, what drifted.

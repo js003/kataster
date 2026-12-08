@@ -248,7 +248,11 @@ function claudeDir(): string {
   return process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
 }
 
-/** The main transcript of a session: the path the hook gave, or a search under `~/.claude/projects/`. */
+/**
+ * The main transcript of a session: the path the hook gave, or a search by session id through every directory under
+ * `~/.claude/projects/` – not only this checkout's, since a session of a home repository is filed under the home's
+ * path whichever project its markers name.
+ */
 export function findTranscript(session: string, hint?: string): string | null {
   if (hint && existsSync(hint)) return hint;
   const projects = join(claudeDir(), "projects");

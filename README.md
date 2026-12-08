@@ -70,6 +70,10 @@ Non-interactive (CI, scripts):
 npx kataster init . --yes --name "Acme" --ui-language de --artifacts en
 ```
 
+One installation for several repositories: `kataster init --home` installs only the tooling, `kataster init --data
+--repo <project>` gives a project only its data, and `kataster doctor --repo <project>` checks it from the home
+([guide](guide/install.md#one-installation-for-several-repositories)).
+
 ## What gets installed
 
 ```

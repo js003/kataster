@@ -212,7 +212,7 @@ function sayResumed(state: a.AdoptRunState, claim: a.AdoptClaim, action: a.Orpha
   const parked = a.parkedBranch(state.branch, slug);
   const steps = (): string => a.parkSteps({
     branch: state.branch, parked, current: m.currentBranch(), dirty, exists: m.branchExists(parked), message: `adopt ${slug}: failed draft`,
-  }).join(" && ");
+  }).map((step) => m.inProject(step)).join(" && ");
 
   if (action === "release") {
     say("RELEASED", `${slug} – nothing was written; back in the plan`);
@@ -243,7 +243,7 @@ function sayResumed(state: a.AdoptRunState, claim: a.AdoptClaim, action: a.Orpha
     return;
   }
   if (action === "commit") {
-    say("COMMIT", `${slug} – its report is in the store${dirty.length ? `: git add -A && git commit -m "adopt ${slug}: draft"` : ", and committed"}`);
+    say("COMMIT", `${slug} – its report is in the store${dirty.length ? `: ${m.inProject(`git add -A && git commit -m "adopt ${slug}: draft"`)}` : ", and committed"}`);
     say("NEXT", `\`${SCRIPT} slice ${slug} drafted\``);
     return;
   }

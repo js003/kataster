@@ -20,6 +20,11 @@ node .claude/skills/metrics/scripts/story-metrics.ts mark <ST-NNN|feature:<slug>
   or work around it.
 - Never edit `docs/stories/metrics/*.json` – they are append-only and the hooks block hand edits.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear – and
+add `--repo <path>` to every `node .claude/skills/…` call. `export-run.ts` is the exception: its `--repo` is the
+repository the session committed to (*Run export*).
+
 **Local artifacts.** `artifacts.commitMetrics` and `artifacts.commitReviews` in `.claude/project.json` say whether
 `docs/stories/metrics/` and `docs/reviews/` are committed (the default) or stay local. Local means git ignores the
 directory: `git status` never lists it, every "commit" in a workflow step leaves it out, and it is never added
@@ -119,7 +124,9 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --since 2026-11-01 -
 
 Markers and wait events live in `.claude/state/metrics/` of the main checkout (shared by git worktrees, not
 committed); entries go to `docs/stories/metrics/` of the checkout the marker was set in – with local metrics the
-entries of a git worktree stay in that worktree.
+entries of a git worktree stay in that worktree. Installed in a home repository, that is the home's checkout for
+every project: a marker set with `--repo <path>` names its project, and the entries, the session's pot and the report
+are that project's (`--repo <path>` on `report` too).
 
 ## Run export
 

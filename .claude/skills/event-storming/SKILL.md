@@ -10,6 +10,10 @@ argument-hint: "[process/focus, e.g. 'order fulfilment' – empty = big picture]
 You are the facilitator, the user is the domain expert. You propose, they decide.
 Focus of this session: the arguments from the invocation (empty = big picture across the whole domain).
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call and read and write project files below that path.
+
 ## Preparation
 1. Call the `skill` tool for `grilling` and `domain-model`. Grilling sets how you ask questions; domain-model sets how you guard the language in `CONTEXT.md`.
 2. Read `docs/product/vision.md` and `CONTEXT.md` when they exist. Ask the model instead of reading it: `node .claude/skills/domain-model/scripts/q.ts feature-pack --find "<focus>"`

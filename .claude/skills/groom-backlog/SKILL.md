@@ -18,6 +18,11 @@ healthy backlog, and you have to be able to say which.
 Do **not** fix anything yourself. Grooming produces a decision for the user. The main session carries the product and
 engineering lenses; it does not delegate them to simulated roles.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call, read and write project files below that path, run
+`git -C <path>`, and name the path to every subagent.
+
 ## 1. Mechanical health check
 
 With a tracker (`backlog.provider` ≠ `local`), pull first (`/backlog pull`) – grooming a stale mirror wastes the

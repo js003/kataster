@@ -35,6 +35,24 @@ The installer:
 
 Existing `CONTEXT.md` and `docs/` are never overwritten.
 
+## One installation for several repositories
+
+The tooling can live in one home repository and each project keep only its data:
+
+```bash
+npx kataster init --home [dir]                    # skills, agents, hooks, scripts, settings – no project
+kataster init --data --repo ../shop               # from the home: profile, CONTEXT.md, docs/, AGENTS.md block
+kataster doctor --repo ../shop                    # the project's data, checked with the home installation
+```
+
+`init --home` writes no `project.json`, `CONTEXT.md` or `docs/`; its `AGENTS.md` block tells the agent to name the
+project with `--repo <dir>` on every script. `init --data` (also `init --data [dir]` in the project) detects the stack
+as a plain `init` does, copies no tooling and writes an `AGENTS.md` block that points at the home installation – the
+one found from the working directory, or `--home-dir <dir>`. The manifest records the mode: `upgrade` in the home
+updates the tooling only; in a data repository it updates only its `AGENTS.md` block and the docs skeleton and names
+the home repository to upgrade. `init --home` or `--data` on a repository of the other kind is refused – nothing
+converts an installation.
+
 ## Tooling dependencies
 
 The tooling in `.claude/` is installed with the project's package manager (`stack.packageManager`, else

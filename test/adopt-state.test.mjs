@@ -1284,7 +1284,8 @@ test("adopt-state.ts is the only code that writes the state", () => {
   // The merge moves the claim to its commit, through the same locked call.
   assert.deepEqual(using(/\bupdateAdoptState(?:<\w+>)?\(/), [library, ".claude/skills/adopt/scripts/adopt-questions.ts", writer]);
   // Who else names the file only reads it.
-  assert.deepEqual(using(/\bADOPT_STATE_FILE\b/), [".claude/hooks/marathon-guard.ts", library, ".claude/lib/lease.ts", writer, ".claude/skills/marathon/scripts/marathon-state.ts"]);
+  // marathon-guard.ts reads it through lease.ts (runFilesOf), for the installation and every project in home mode.
+  assert.deepEqual(using(/\bADOPT_STATE_FILE\b/), [library, ".claude/lib/lease.ts", writer, ".claude/skills/marathon/scripts/marathon-state.ts"]);
   assert.doesNotMatch(readFileSync(join(root, ".claude/hooks/marathon-guard.ts"), "utf8"), /writeFileSync|renameSync|rmSync/);
   assert.doesNotMatch(readFileSync(join(root, ".claude/skills/marathon/scripts/marathon-state.ts"), "utf8"), /(?:write\w*|renameSync|rmSync)\([^)]*ADOPT_STATE_FILE/);
 });

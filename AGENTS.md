@@ -179,7 +179,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `process.argv` before a script parses it, except for `export-run.ts` (`OWN_REPO_OPTION`), whose `--repo` means
   the repository a session committed to. A hook that reads a file path imports `lib/hook-input.ts` **first** – ES
   modules are evaluated in import order and `ROOT` is fixed when `root.ts` is – and does nothing when
-  `project === null`. `bash-guard.ts` follows `cd`/`git -C`. Not covered yet: state, lease, metrics transcripts, the
-  installer; `test/home-repo.test.mjs` holds what is.
+  `project === null`. `bash-guard.ts` follows `cd`/`git -C`; `code-check.ts`/`project-check.ts` run in the file's
+  project, `project-context.ts` (Claude Code only) attaches its `AGENTS.md` files and path rules. Run state, lease and
+  worker reports live in the project (`stateDirOf(ROOT)`); `projects.json` in the home lists projects with a lease so
+  `marathon-guard.ts` checks them on a call that names none; printed `git` hints go through `inProject`. Metric markers
+  stay in the installation's state and carry `project`. The installer has three modes (`MODES`: project, home, data;
+  `mode` in the manifest only when not `project`). Not covered yet: stop gate, session start, the OpenCode plugin's
+  rules, the drafter's path rules. Tests: `test/home-*.test.mjs`.
 - The installer prunes the retired workflow files named in `OBSOLETE` (only manifest-tracked, unmodified ones), so a
   removed agent disappears on upgrade without touching optional extras or user files.

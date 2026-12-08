@@ -2,7 +2,8 @@
  * OpenCode adapter for the story metrics.
  *
  * Source: OpenCode's SQLite database (`$XDG_DATA_HOME/opencode/opencode.db`, override with `KATASTER_OPENCODE_DB`),
- * opened read-only through `node:sqlite`. Verified against OpenCode 2.4:
+ * opened read-only through `node:sqlite`. One database for every directory: a session is found by its id, whichever
+ * directory it ran in (a home repository's session works on another project). Verified against OpenCode 2.4:
  *
  *   v2 (current)  session_v2(id, parent_id, agent, …)   – child sessions are subagents (`parent_id`)
  *                 session_message(id, session_id, type, time_created, data)

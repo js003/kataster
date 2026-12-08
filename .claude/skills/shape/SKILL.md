@@ -25,6 +25,10 @@ straight to `/feature`; don't turn this into ceremony.
 A **new service in an existing monorepo** is not greenfield. It inherits the stack, the shared packages, the
 deployment and the identity model – treat those as constraints, not as a blank page.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call and read and write project files below that path.
+
 ## 0. Intake and mode
 
 **Metrics.** Pick the initiative's kebab-case slug first and mark the whole run as one phase:

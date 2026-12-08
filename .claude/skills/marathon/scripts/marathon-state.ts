@@ -197,7 +197,7 @@ function readDetails(): m.Details {
   let raw: unknown;
   try {
     // A worker hands its report over as a fenced block – the fence is not part of the JSON.
-    const text = readFileSync(source === "-" ? 0 : source, "utf8").trim().replace(/^```(?:json)?\s*\n/, "").replace(/\n```$/, "");
+    const text = readFileSync(source === "-" ? 0 : m.inputFile(source), "utf8").trim().replace(/^```(?:json)?\s*\n/, "").replace(/\n```$/, "");
     raw = JSON.parse(text);
   } catch (err) {
     console.error(`The details are not valid JSON: ${err instanceof Error ? err.message : String(err)}`);

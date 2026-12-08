@@ -7,6 +7,8 @@
  *   The same for the run's lease and its kept worker reports (marathon-lease.json, marathon-reports/) – the scripts
  *   write them, a session that edits them could make itself the orchestrator.
  * - The same files of an adopt marathon (.claude/state/adopt-marathon*) → blocked; adopt-state.ts is their writer.
+ * - The list of projects a home installation took a lease in (.claude/state/projects.json) → blocked; it is what
+ *   marathon-guard.ts reads to find a run from a tool call that names no project.
  * - The question store of an adopt marathon (docs/domain/adoption/questions-*.json) → blocked; adopt-questions.ts
  *   writes it, and answers are typed into the document next to it.
  * - Accepted ADRs are not edited, only superseded. Two changes are allowed:
@@ -61,6 +63,10 @@ if (/^docs\/stories\/metrics\/[^/]+\.json$/.test(r)) {
 
 if (/^\.claude\/state\/marathon(?:\.json|\/[^/]+\.json|-lease\.json|-reports\/[^/]+\.json)$/.test(r)) {
   block(`'${r}' is the state of a marathon run – it changes only through \`node .claude/skills/marathon/scripts/marathon-state.ts\` (locked, atomic, validated).`);
+}
+
+if (r === ".claude/state/projects.json") {
+  block(`'${r}' lists the projects whose marathon leases the guard checks – the lease scripts write it, a session that edits it could hide a run from the guard.`);
 }
 
 if (r.startsWith(".claude/state/adopt-marathon")) {

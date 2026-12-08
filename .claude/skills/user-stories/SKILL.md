@@ -11,6 +11,10 @@ of truth and `docs/stories/` is its local mirror – the `backlog` skill owns th
 the artifact this skill describes, and `docs/stories/BACKLOG.md` (open stories) and `DONE.md` (done and superseded) are generated from it by a hook – never edit
 them manually.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call and read and write the stories below that path.
+
 ## The spec engineer (main session)
 
 There is no requirements subagent. The main session writes the stories, because it already holds the grilling, the

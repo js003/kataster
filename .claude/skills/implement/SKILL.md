@@ -43,6 +43,11 @@ Engineering conventions: `docs/engineering/conventions.md` – `node .claude/ski
 read those for what the story builds (module layout, commands and read models, the **seam catalog**). Project profile: `.claude/project.json` – default branch, code roots, commands,
 preview provider, pull-request tool; read it instead of assuming `main`, `npm` or GitHub.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call, read and write every file below that path, run `git -C <path>`
+and the project's own commands as `(cd <path> && …)`, and name the path to every subagent.
+
 **Metrics.** Mark each step with `node .claude/skills/metrics/scripts/story-metrics.ts mark ST-NNN <phase> start|end`,
 each marker as its own command (the `metrics` skill explains it; the hooks add who you are). Phases: `kontext`
 (1.3–1.4), `testplan` (2), `characterization` (2a), `implementierung` (3), `verify` (4), `review-<agent>` per reviewer
@@ -59,14 +64,12 @@ instead). A skipped step gets no marker. Commit `docs/stories/metrics/` with the
 3. Mark `kontext start`, then `node .claude/skills/implement/scripts/story-context.ts ST-NNN` – the context pack:
    story, exact test titles, dependencies, events/commands/rules/invariants, glossary, data model, ADRs, research
    sources. Read it completely; it is your source, not memory. A decided hotspot or an ADR the story does not name is
-   one line; the full text is in `events.yaml` and `docs/adr/` when a scenario depends on it. When a scenario depends on a cited
+   one line; `q.ts <ID>` gives the full text when a scenario depends on it. When a scenario depends on a cited
    finding, read its research file (`## Research sources`) – evidence, not a specification. An aggregate with `status: unresolved` in the
    pack means stop: the boundary is not settled, so the story goes back to `review` instead of being decided in code.
-4. `git switch -c <branch>` – the name under `## Branch` in the context pack (the story's file name, in the pattern
-   `repo.storyBranch` of the profile) – then `node .claude/skills/implement/scripts/story-status.ts ST-NNN in-progress`,
+4. `git switch -c <branch>` – the name under `## Branch` in the context pack – then `node .claude/skills/implement/scripts/story-status.ts ST-NNN in-progress`,
    mark `kontext end` and commit `ST-NNN: start`.
-5. **Pick the lane** and say it in one line: fast lane for `chore`/`task`, domain lane otherwise. The fast lane is
-   a shortcut for non-domain work, never a way to skip a risk review.
+5. **Pick the lane** and say it in one line: fast lane for `chore`/`task`, domain lane otherwise.
 
 ## 2. Test plan
 
@@ -100,7 +103,7 @@ node .claude/skills/implement/scripts/characterize.ts --story ST-NNN
 node .claude/skills/implement/scripts/characterize.ts --changed <file>
 ```
 
-The check names the affected source files, the tests it found and the files with **no test found**. It checks test
+It lists the affected files with **no test found**. It checks test
 presence, not coverage: whether a test covers the behaviour about to change is your judgement. For every affected
 path whose behaviour is about to change and has no test:
 
@@ -127,7 +130,7 @@ Mark `implementierung start` before the first test or change, `implementierung e
 - Per row: write the test (title exactly `ST-NNN: <scenario title>`), see it fail for the right reason, write the
   minimal code to pass, see it green. Commit: `ST-NNN: <scenario title>`.
 - Domain IDs in the code: commands, events, read models and policies carry their ID from `events.yaml`
-  (`CMD-ReportProblem`, `EVT-ProblemReported`, …). New code uses the words of `CONTEXT.md`; a new term goes into
+  (`CMD-ReportProblem`, …). New code uses the words of `CONTEXT.md`; a new term goes into
   `CONTEXT.md` first (domain-model skill).
 - Never weaken or delete an existing test to get green. If a test from an earlier story blocks you, its story and
   this one contradict each other → *When the story is wrong*.
@@ -139,7 +142,7 @@ Mark `implementierung start` before the first test or change, `implementierung e
 - If the work turns into domain behaviour (a new/changed command, event or invariant), stop: the story is the wrong
   type. Send it back to `review` as a `domain` story instead of deciding it in code.
 
-**Both lanes** – hooks format and lint after every write and run the quick gate (type check + related tests) before
+**Both lanes** – hooks format, lint and run the quick gate (type check + related tests) before
 you finish a turn. In a monorepo, run the affected set of the packages you touched before the full gate:
 `node .claude/skills/implement/scripts/affected.ts --changed <files>` (or `--base <defaultBranch>`), then execute the
 printed command; it follows shared-library dependents, `verify.ts` still runs everything at the end.
@@ -151,11 +154,11 @@ stories valid, scenario ↔ test and domain ID traceability. Language warnings: 
 
 The full `--e2e` run happens **once, before the push**. During red → green run only the spec you are working on;
 after the refactor (step 6) run `verify.ts` without `--e2e` plus the specs the refactor touched – CI runs every
-browser test on the pull request anyway (check `e2e`).
+browser test on the pull request (check `e2e`).
 
 ## 5. Review (domain lane only)
 
-**Fast lane: skip this step.** No `code-reviewer`, no `acceptance-tester`, no review file. The gate is step 4 plus
+**Fast lane: skip this step** – no review file. The gate is step 4 plus
 the user's merge. If the diff touches authorization, input handling, a migration or security headers, say so and offer
 the normal review anyway – the lane follows the risk, not the label.
 
@@ -177,10 +180,9 @@ Mark `fixes start` before the first fix and `fixes end` after the last green run
 - **No follow-up stories from reviews.** A finding that is too large for this story is either:
   1. a **question to the developer** in the review file and in the wrap-up (with evidence and options), or
   2. a line in `## Out of Scope` / a row in `OPEN_QUESTIONS.md` when it is a real decision for the user.
-  Only the main session and the user decide whether it becomes a new story; the reviewers never do.
+  Only the main session and the user decide whether it becomes a new story.
 - Refactor only with green tests; the tests must not change unless they were wrong (then say so). Run `affected.ts`
-  for the touched packages, then `node .claude/skills/implement/scripts/verify.ts` again (without `--e2e`) plus the
-  browser specs the refactor touched – see step 4.
+  for the touched packages, then verify as step 4 says.
 
 ## 7. Done, acceptance and merge – 8. Wrap-up
 
@@ -195,6 +197,5 @@ assumes:
    discovery in the main session: revise the story, run the spec linter, and let the user approve it again
    (`/review-stories`). Work already done on the branch stays.
 3. New domain term → `CONTEXT.md` (domain-model skill). Architecture deviation → a `proposed` ADR (architect skill).
-   An accepted ADR's decision is never changed in place; the hooks block it (editorial fixes need an
-   `## Editorial changes` entry).
+   An accepted ADR's decision is never changed in place (the hooks block it).
 4. A `done` story is never reopened – a change to finished behaviour is a new story.

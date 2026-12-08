@@ -671,6 +671,22 @@ export function validateRules(root: string): { rules: RuleFile[]; errors: string
   return { rules, errors };
 }
 
+/**
+ * The rules of `root` whose `paths` match one of `files` (repository-relative POSIX paths), as the text a harness
+ * without native path rules attaches: `key` is the rule's slug, `value` names the scope and holds the body.
+ * Shared by `hooks/path-rules.ts` (OpenCode) and `hooks/project-context.ts` (a foreign project in Claude Code).
+ */
+export function matchingRules(root: string, files: string[]): { key: string; path: string; value: string }[] {
+  const out: { key: string; path: string; value: string }[] = [];
+  for (const rule of validateRules(root).rules) {
+    if (!rule.paths.some((glob) => files.some((file) => globToRegExp(glob).test(file)))) continue;
+    const key = rule.path.replace(/^\.claude\/rules\//, "").replace(/\.md$/, "").replaceAll("/", "-");
+    const scope = `Applies to ${rule.paths.map((p) => `\`${p}\``).join(", ")}.`;
+    out.push({ key, path: rule.path, value: `${scope}\n\n${rule.body}` });
+  }
+  return out;
+}
+
 export function writeRule(root: string, slug: string, paths: string[], title: string): string {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error("slug must be kebab-case (a-z, 0-9, -)");
   if (!paths.length) throw new Error("at least one --paths glob is required");

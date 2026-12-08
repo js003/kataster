@@ -12,9 +12,20 @@ Kataster project of another one. Without the new option nothing changes.
   git work tree) and leave a repository without Kataster alone.
 - The bash guard follows `cd <dir>` and `git -C <dir>`: `git -C <dir> push --force` is now blocked (it was not
   before, also in a normal installation), and the default branch of the repository a push goes to is protected.
-- `/feature` and `/review-stories` say how to work on a project in another repository.
-- Not yet: the marathon, worker, backlog sync, metrics transcripts and the installer (`init --home`) know nothing of
-  it; the code check and project checks hooks stay silent for a file of another repository.
+- Skills and agents that run scripts or touch project files say how to work on a project in another repository.
+- The code check and project checks hooks run in the project a file belongs to. A new hook, `project-context.ts`
+  (Claude Code only), attaches the `AGENTS.md` files and path rules of another project once per session.
+- Marathon, worker and adopt marathon keep their state, lease and reports in the project's `.claude/state/`; the
+  home lists the projects with a run (`.claude/state/projects.json`) so the marathon guard finds them. Printed `git`
+  hints carry `-C <project>`.
+- Story metrics: markers stay in the home's state and name their project (`project`); entries, a session's pot and
+  the report belong to that project.
+- Installer: `init --home` installs only the tooling, `init --data` only a project's data and profile (its manifest
+  names the home), `upgrade` knows both, `doctor --repo <dir>` checks a project from the home.
+- Not yet: the stop gate and the session start read only the home (or `KATASTER_REPO`); the OpenCode plugin attaches
+  no rules for another project; the adopt marathon drafter's path rules judge paths of its own repository; a
+  `checks.yaml` command that runs a Kataster script resolves inside the project; no migration of a combined
+  installation into home + data.
 
 ## 0.13.0 – 2026-12-08
 

@@ -32,6 +32,15 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/project-context.ts\""
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -84,6 +93,16 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/project-check.ts\"",
             "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "Read|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/project-context.ts\"",
+            "timeout": 15
           }
         ]
       }

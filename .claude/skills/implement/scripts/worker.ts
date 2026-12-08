@@ -26,7 +26,7 @@ import { ROOT } from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
 import { gitRaw } from "../../../lib/git.ts";
 import { isSuperseded, readLease, takeWorker, workerError } from "../../../lib/lease.ts";
-import { keepReport, updateLease } from "../../../lib/marathon.ts";
+import { inputFile, keepReport, updateLease } from "../../../lib/marathon.ts";
 import * as w from "../../../lib/worker.ts";
 
 const USAGE = `Usage:
@@ -133,7 +133,7 @@ let raw: unknown;
 const source = args.values.get("--details");
 if (source !== undefined) {
   try {
-    raw = JSON.parse(readFileSync(source === "-" ? 0 : source, "utf8"));
+    raw = JSON.parse(readFileSync(source === "-" ? 0 : inputFile(source), "utf8"));
   } catch (err) {
     console.error(`The details are not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(2);

@@ -22,6 +22,8 @@ Architecture decisions (ADRs, tech stack) belong to the `architect` skill. The d
 
 Ask the files instead of reading them whole: `node .claude/skills/domain-model/scripts/q.ts <ID>`, `context BC-x`, `aggregate AGG-x`, `hotspots`, `term <word>`, `adr list`, `gaps BC-x`, `stories`, `conventions`, `find <words>`, `feature-pack` (`--help` lists them; `--json` for scripts). It is read-only; read a whole file only to edit it.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add `--repo <path>` to every `node .claude/skills/…` call (`q.ts` included) and read and write the files of the table below that path.
+
 ## 1. Language (during every session)
 
 ### Challenge against the glossary

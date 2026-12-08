@@ -36,6 +36,11 @@ newer worker took its story – is refused by the scripts and blocked by the `ma
 That is the guard against two workers on one checkout; nothing has to be watched for it. While the run runs, nobody
 schedules work for later (cron, automations): the guard blocks that too.
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask before the run starts
+when unclear. Add `--repo <path>` to every `node .claude/skills/…` call and to the worker's `/implement` task, read and
+write project files below that path, run `git -C <path>`, and name the path to every reviewer.
+
 Arguments: `resume`, or a running run in `status` → `RESUME.md`. Otherwise → *Setup*; the options go to `start-run`
 unchanged.
 

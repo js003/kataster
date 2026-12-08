@@ -9,12 +9,12 @@
  *
  * It is wired into both harnesses once (Claude settings, OpenCode plugin). Adding a check never touches the
  * hook wiring; adding an arbitrary hook per package is deliberately not supported.
+ *
+ * An edit check runs in the project of the changed file (its `checks.yaml`, its root as the working directory, its
+ * `KATASTER_REPO` for the check commands), also when Kataster is installed in another repository.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { loadChecks, matchesAny, relPath, type Phase } from "../lib/architecture.ts";
-import { ROOT } from "../lib/repo.ts";
+import type { Phase } from "../lib/architecture.ts";
 
 const args = process.argv.slice(2);
 const phaseArg = args[args.indexOf("--phase") + 1];
@@ -32,19 +32,17 @@ function tail(text: string, lines = 40): string {
 
 let changed = changedArg && !changedArg.startsWith("--") ? changedArg : process.env.CHANGED_FILE;
 
+// The hook payload carries the changed file; a stop/CI run has none. The file decides the project
+// (`lib/hook-input.ts`): its checks run with its root as the working directory, also when Kataster is installed
+// elsewhere, and a file in a repository without Kataster runs none. The libs are imported only afterwards – `ROOT`
+// is fixed when `root.ts` is evaluated – and stdin is read only from a pipe, never from a terminal.
 if (phase === "edit" && !changed && !process.stdin.isTTY) {
-  // The hook payload carries the changed file; a stop/CI run has none.
-  try {
-    const raw = readFileSync(0, "utf8").trim();
-    if (raw) {
-      const data = JSON.parse(raw) as { cwd?: string; tool_input?: { file_path?: unknown } };
-      const fp = data.tool_input?.file_path;
-      if (typeof fp === "string" && fp) changed = isAbsolute(fp) ? fp : join(data.cwd ?? ROOT, fp);
-    }
-  } catch {
-    // no stdin or malformed payload – there is nothing to scope an edit check to
-  }
+  const hook = await import("../lib/hook-input.ts");
+  if (hook.project === null) process.exit(0);
+  changed = hook.filePath ?? undefined;
 }
+const { loadChecks, matchesAny, relPath } = await import("../lib/architecture.ts");
+const { ROOT } = await import("../lib/repo.ts");
 
 if (changed) changed = relPath(ROOT, changed);
 

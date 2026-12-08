@@ -13,6 +13,9 @@ import {
 export const VERSION = readJson(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"))?.version ?? "0.0.0";
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** What a repository holds: tooling and data (`project`), the tooling only (`home`), a project's data only (`data`). */
+export const MODES = ["project", "home", "data"];
+
 /** Everything the installer manages inside a target repository. */
 const WORKFLOW_DIRS = [".claude", ".opencode"];
 const SKIP = new Set(["node_modules", "state", "install.json", "project.json", "settings.local.json", ".npmignore", ".DS_Store"]);
@@ -45,6 +48,11 @@ const HOOK_EVENTS = {
         { type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/metrics.ts"', timeout: 30 },
       ],
     },
+    // After a compaction or /clear the attached project context is gone: forget what was attached.
+    {
+      matcher: "compact|clear",
+      hooks: [{ type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/project-context.ts"' }],
+    },
   ],
   PreToolUse: [
     // A marathon run blocks every session it superseded, and scheduling work for later while it runs.
@@ -72,6 +80,11 @@ const HOOK_EVENTS = {
         { type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/code-check.ts"', timeout: 90 },
         { type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/project-check.ts"', timeout: 60 },
       ],
+    },
+    // Home repository: a file in another Kataster project brings that project's AGENTS.md files and path rules.
+    {
+      matcher: "Read|Write|Edit|MultiEdit|NotebookEdit",
+      hooks: [{ type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/project-context.ts"', timeout: 15 }],
     },
   ],
   Stop: [{ hooks: [{ type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.ts"', timeout: 600 }] }],
@@ -238,7 +251,7 @@ export function toolingInstall(manager, { lockfile }) {
 }
 
 export class Installer {
-  constructor(root, { dryRun = false, force = false, restore = false, log = () => {} } = {}) {
+  constructor(root, { dryRun = false, force = false, restore = false, mode, home, log = () => {} } = {}) {
     this.root = resolve(root);
     this.dryRun = dryRun;
     this.force = force;
@@ -247,6 +260,13 @@ export class Installer {
     this.actions = [];
     this.manifestPath = join(this.root, ".claude", "install.json");
     this.manifest = readJson(this.manifestPath);
+    /**
+     * `project`: tooling and data in one repository (the default, no `mode` in the manifest). `home`: the tooling
+     * only, the projects live elsewhere (`init --home`). `data`: a project's data only, its tooling is in a home
+     * repository – `home`, relative to this one, or null when unknown (`init --data`).
+     */
+    this.mode = mode ?? (MODES.includes(this.manifest?.mode) ? this.manifest.mode : "project");
+    this.home = home ?? (typeof this.manifest?.home === "string" ? this.manifest.home : null);
     this.files = { ...(this.manifest?.files ?? {}) };
     // Per managed block, the hash of the block as last written: an edit inside it is told from an older template.
     this.blocks = { ...(this.manifest?.blocks ?? {}) };
@@ -618,7 +638,7 @@ export class Installer {
    */
   mergeAgentsFile(profile) {
     const path = join(this.root, "AGENTS.md");
-    const block = agentsBlock(profile);
+    const block = this.mode === "home" ? homeAgentsBlock() : this.mode === "data" ? dataAgentsBlock(profile, this.home) : agentsBlock(profile);
     const existing = existsSync(path) ? read(path) : "";
     const start = existing.indexOf(AGENTS_BEGIN);
     const stop = existing.indexOf(AGENTS_END);
@@ -732,7 +752,8 @@ export class Installer {
   /** Adds the entries Kataster needs; it never removes a line. */
   updateGitignore(profile = {}) {
     const path = join(this.root, ".gitignore");
-    const entries = [".claude/node_modules/", ".claude/state/", ".kataster/"];
+    // A data repository installs no tooling dependencies.
+    const entries = [...(this.mode === "data" ? [] : [".claude/node_modules/"]), ".claude/state/", ".kataster/"];
     for (const { key, dir } of ARTIFACT_DIRS) if (profile.artifacts?.[key] === false) entries.push(`${dir}/`);
     const original = existsSync(path) ? read(path) : "";
     // An installation from before the rename still lists the old state directory.
@@ -750,6 +771,8 @@ export class Installer {
     writeJson(this.manifestPath, {
       tool: "kataster",
       version: VERSION,
+      ...(this.mode === "project" ? {} : { mode: this.mode }),
+      ...(this.mode === "data" && this.home ? { home: this.home } : {}),
       installedAt: new Date().toISOString(),
       files: Object.fromEntries(Object.entries(this.files).sort(([a], [b]) => a.localeCompare(b))),
       blocks: this.blocks,
@@ -793,8 +816,8 @@ export function walk(dir, out = []) {
   return out.sort();
 }
 
-export function agentsBlock(profile) {
-  const name = profile.name;
+/** How the profile keeps review files and story metrics: committed, or local (git ignores them). */
+function artifactRules(profile) {
   const metrics = profile.artifacts?.commitMetrics === false
     ? "`docs/stories/metrics/`; it stays local (git ignores it) – never commit it, never git add -f."
     : "`docs/stories/metrics/`, commit it with the work.";
@@ -802,8 +825,43 @@ export function agentsBlock(profile) {
     ? `Review files in \`docs/reviews/\` stay local (git ignores them) – never commit them, never git add -f; the
   pull request carries the findings as text.`
     : "Review files in `docs/reviews/` are committed with the story.";
+  return { metrics, reviews };
+}
+
+const NEVER_GUESS = "- **Never guess:** unclear → a hotspot (`HS-n`) or `[OPEN]` plus a row in `OPEN_QUESTIONS.md`.";
+const LANGUAGE = `- **Language:** domain terms exactly as in \`CONTEXT.md\`; UI words from its \`_UI (<lang>)_\` lines. Write docs, stories
+  and ADRs in \`languages.artifacts\` (the templates are English – translate as you fill them). Frontmatter, the markers in \`docs/workflow.md\`, Gherkin keywords and IDs stay as in
+  the template.`;
+const ADRS = "- **ADRs:** new ones are `proposed`; only the user sets `accepted`. A `done` story is never reopened.";
+
+/**
+ * The rules of the workflow, from *Never guess* on. `repo` goes after every script path: empty in a project with the
+ * tooling, ` --repo <project>` in a home installation.
+ */
+function workflowRules({ repo = "", reviews, metrics }) {
+  return `${NEVER_GUESS}
+- **Checks:** \`docs/engineering/checks.yaml\`, \`docs/architecture/boundaries.yaml\` (only new violations fail).
+${LANGUAGE}
+- **1-command rule:** one story = one command + its events on one aggregate, at most 4 Gherkin scenarios
+  (\`type: domain\`); UI tweaks, refactors, dependencies and setup are \`type: chore\` or \`task\` (fast lane).
+- **Spec gate:** \`node .claude/skills/user-stories/scripts/lint-story.ts${repo} <file>\` must be green; then the story is
+  \`ready-for-human-review\`, and only the user approves \`ready\`.
+- **Traceability:** every domain scenario has a test titled \`ST-NNN: <scenario title>\`; domain IDs come from
+  \`docs/domain/events.yaml\`.
+${ADRS}
+- **Reviews:** \`code-reviewer\` and \`acceptance-tester\` report findings and never create stories.
+  ${reviews}
+- **Workflows:** \`/implement\` (\`--worker\`: \`story-worker\`), \`/marathon\`, \`/research\`, \`/feature\` – the skill of that
+  name holds the rules. \`marathon.json\` changes only through \`marathon-state.ts\`.
+- **Query:** \`node .claude/skills/domain-model/scripts/q.ts${repo} <ID|command>\` – read a file whole only to edit it.
+- **Gate:** \`node .claude/skills/implement/scripts/verify.ts${repo}\`.
+- **Metrics:** skills mark phases with \`story-metrics.ts mark\` (skill \`metrics\`); never edit
+  ${metrics}`;
+}
+
+export function agentsBlock(profile) {
   return `${AGENTS_BEGIN}
-## ${name} – agent workflow (Kataster)
+## ${profile.name} – agent workflow (Kataster)
 
 Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
 
@@ -811,26 +869,54 @@ Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
 - **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules. Read it when unsure where something belongs.
 - **Repo map (brownfield):** \`docs/architecture/repo-map.md\` – packages, edges, adopted slices.
 - **Start:** greenfield → \`/bootstrap\`, existing code → \`/adopt\`.
-- **Never guess:** unclear → a hotspot (\`HS-n\`) or \`[OPEN]\` plus a row in \`OPEN_QUESTIONS.md\`.
-- **Checks:** \`docs/engineering/checks.yaml\`, \`docs/architecture/boundaries.yaml\` (only new violations fail).
-- **Language:** domain terms exactly as in \`CONTEXT.md\`; UI words from its \`_UI (<lang>)_\` lines. Write docs, stories
-  and ADRs in \`languages.artifacts\` (the templates are English – translate as you fill them). Frontmatter, the markers in \`docs/workflow.md\`, Gherkin keywords and IDs stay as in
-  the template.
-- **1-command rule:** one story = one command + its events on one aggregate, at most 4 Gherkin scenarios
-  (\`type: domain\`); UI tweaks, refactors, dependencies and setup are \`type: chore\` or \`task\` (fast lane).
-- **Spec gate:** \`node .claude/skills/user-stories/scripts/lint-story.ts <file>\` must be green; then the story is
-  \`ready-for-human-review\`, and only the user approves \`ready\`.
-- **Traceability:** every domain scenario has a test titled \`ST-NNN: <scenario title>\`; domain IDs come from
-  \`docs/domain/events.yaml\`.
-- **ADRs:** new ones are \`proposed\`; only the user sets \`accepted\`. A \`done\` story is never reopened.
-- **Reviews:** \`code-reviewer\` and \`acceptance-tester\` report findings and never create stories.
-  ${reviews}
-- **Workflows:** \`/implement\` (\`--worker\`: \`story-worker\`), \`/marathon\`, \`/research\`, \`/feature\` – the skill of that
-  name holds the rules. \`marathon.json\` changes only through \`marathon-state.ts\`.
-- **Query:** \`node .claude/skills/domain-model/scripts/q.ts <ID|command>\` – read a file whole only to edit it.
-- **Gate:** \`node .claude/skills/implement/scripts/verify.ts\`.
-- **Metrics:** skills mark phases with \`story-metrics.ts mark\` (skill \`metrics\`); never edit
-  ${metrics}
+${workflowRules(artifactRules(profile))}
+${AGENTS_END}`;
+}
+
+/**
+ * The block of a home installation (`init --home`): the tooling without a project of its own. The rules are the
+ * project block's; every script names the project with `--repo`, and the project's own block and profile come first.
+ */
+export function homeAgentsBlock() {
+  return `${AGENTS_BEGIN}
+## Kataster home installation – agent workflow
+
+This repository holds the Kataster tooling – skills in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\` – and no
+project. Each project lives in its own repository with its data only: \`.claude/project.json\`, \`CONTEXT.md\`, \`docs/\`.
+
+- **Project:** ask which one unless the user named it. Every Kataster script takes it as \`--repo <project>\`
+  (or \`KATASTER_REPO\`); \`docs/…\`, \`CONTEXT.md\` and \`.claude/project.json\` below are the project's files.
+- **Read first:** the Kataster block in the project's \`AGENTS.md\`, then its \`.claude/project.json\` and \`docs/workflow.md\`.
+${workflowRules({
+    repo: " --repo <project>",
+    reviews: "Whether review files are committed: \`artifacts\` in the project's profile.",
+    metrics: "\`docs/stories/metrics/\`; whether it is committed: \`artifacts\` in the project's profile.",
+  })}
+${AGENTS_END}`;
+}
+
+/**
+ * The block of a project that keeps only its data (`init --data`): where the tooling is, and the rules that hold for
+ * anyone editing the data here. `home` is the home repository relative to the project, or null when unknown.
+ */
+export function dataAgentsBlock(profile, home) {
+  const { metrics, reviews } = artifactRules(profile);
+  const where = home ? ` (\`${home}\` from here, where it was set up)` : "";
+  return `${AGENTS_BEGIN}
+## ${profile.name} – project data (Kataster)
+
+This repository holds only the Kataster data of the project: \`.claude/project.json\`, \`CONTEXT.md\`, \`docs/\`. The
+workflow – skills, agents, hooks, scripts – is installed in a home repository${where}. Work on this project from a
+session there: every Kataster script takes this repository as \`--repo <path>\` (or \`KATASTER_REPO\`), and
+\`kataster doctor --repo <path>\` checks it.
+
+- **Profile:** \`.claude/project.json\` – stack, languages, commands, backlog backend. Read it before assuming anything.
+- **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules.
+${NEVER_GUESS}
+${LANGUAGE}
+${ADRS}
+- **Reviews:** ${reviews}
+- **Metrics:** never edit ${metrics}
 ${AGENTS_END}`;
 }
 

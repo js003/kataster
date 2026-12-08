@@ -18,25 +18,79 @@
  * Hooks append it to `worker.ts start|report` and `marathon-state.ts` calls as `--caller` (`hooks/metrics.ts`); a
  * call without it (a person in a terminal) is not checked.
  *
- * This module is read by a hook on every tool call: node built-ins only, no YAML, no git.
+ * This module is read by a hook on every tool call: node built-ins only (and `root.ts`), no YAML, no git.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { ROOT, TOOL_ROOT } from "./root.ts";
 
-// KATASTER_STATE_DIR moves the state – for tests only.
-const STATE_DIR = process.env.KATASTER_STATE_DIR || join(import.meta.dirname, "..", "state");
-export const LEASE_FILE = join(STATE_DIR, "marathon-lease.json");
-const RUN_FILE = join(STATE_DIR, "marathon.json");
+export { ROOT, TOOL_ROOT };
+
+/**
+ * The runtime state of a project: `.claude/state/` of the project a run works on (`ROOT`), never of the installation –
+ * in a home repository the run, its lease and its reports belong to the repository the stories are in.
+ * KATASTER_STATE_DIR moves the state – for tests only.
+ */
+export const stateDirOf = (root: string): string => process.env.KATASTER_STATE_DIR || join(root, ".claude", "state");
+
+/** The files of both kinds of run in the state of `root`. */
+export function runFilesOf(root: string) {
+  const dir = stateDirOf(root);
+  return {
+    leaseFile: join(dir, "marathon-lease.json"),
+    stateFile: join(dir, "marathon.json"),
+    adoptLeaseFile: join(dir, "adopt-marathon-lease.json"),
+    adoptStateFile: join(dir, "adopt-marathon.json"),
+  };
+}
+
+const STATE_DIR = stateDirOf(ROOT);
+const FILES = runFilesOf(ROOT);
+export const LEASE_FILE = FILES.leaseFile;
+const RUN_FILE = FILES.stateFile;
 /** The last report of every claimed story's worker – what a resumed run reads instead of starting another pass. */
 export const REPORTS_DIR = join(STATE_DIR, "marathon-reports");
 export const STATE_FILE = RUN_FILE;
 export const reportFile = (story: string, dir = REPORTS_DIR): string => join(dir, `${story.toUpperCase()}.json`);
 /** The same three for an adopt marathon: a run of its own, with its own lease. */
-export const ADOPT_STATE_FILE = join(STATE_DIR, "adopt-marathon.json");
-export const ADOPT_LEASE_FILE = join(STATE_DIR, "adopt-marathon-lease.json");
+export const ADOPT_STATE_FILE = FILES.adoptStateFile;
+export const ADOPT_LEASE_FILE = FILES.adoptLeaseFile;
 export const ADOPT_REPORTS_DIR = join(STATE_DIR, "adopt-marathon-reports");
 /** The slice an adopt marathon is revising and the commit the revision stands on – not where the drafter writes. */
 export const ADOPT_REVISION_FILE = join(STATE_DIR, "adopt-marathon-revision.json");
+
+/**
+ * The projects a home installation has run a marathon in: `.claude/state/projects.json` of the installation, a list of
+ * absolute paths and nothing else. A hook on a tool call without a path cannot tell which project the session works
+ * on, so `marathon-guard.ts` checks the lease of every project listed here as well – a superseded session stays
+ * blocked whatever it touches. Only a pointer: the run, its lease and its reports stay in the project.
+ */
+export const PROJECTS_FILE = join(TOOL_ROOT, ".claude", "state", "projects.json");
+
+/** The listed projects; an unreadable list counts as empty. */
+export function readProjects(path = PROJECTS_FILE): string[] {
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8"));
+    return Array.isArray(raw?.projects) ? raw.projects.filter((p: unknown): p is string => typeof p === "string" && p !== "") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The list with `root` in it and every project left out that holds no lease any more (moved, deleted, never ran);
+ * null when nothing changes. The installation itself is never listed – its lease is checked anyway.
+ */
+export function projectsWith(projects: readonly string[], root: string, toolRoot = TOOL_ROOT): string[] | null {
+  const self = resolve(root);
+  const hasLease = (dir: string): boolean => {
+    const f = runFilesOf(dir);
+    return existsSync(f.leaseFile) || existsSync(f.adoptLeaseFile);
+  };
+  const next = [...new Set(projects.map((p) => resolve(p)))].filter((p) => p !== resolve(toolRoot) && (p === self || hasLease(p)));
+  if (self !== resolve(toolRoot) && !next.includes(self)) next.push(self);
+  return next.length === projects.length && next.every((p, i) => p === projects[i]) ? null : next;
+}
 
 export type Role = "orchestrator" | "worker";
 

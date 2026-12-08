@@ -4,9 +4,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { agentSettingProblems, AGENT_KEYS, frontmatterValue, validSettings } from "./agent-settings.mjs";
-import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, staleOpencodeAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
+import { ALLOW, ARTIFACT_DIRS, Installer, MODES, OPENCODE_ALLOW, shippedAgents, staleOpencodeAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
-import { readJson, validGlossaryPath, write } from "./util.mjs";
+import { readJson, relPosix, validGlossaryPath, write } from "./util.mjs";
 import { formatToolIgnoreHint, toolIgnoreGaps } from "./tool-ignores.mjs";
 import { claudeShadowed, consequence, earlierConfigs, overridden, readConfig, rulesOf, shadowed, TARGET_CONFIG } from "./permissions.mjs";
 
@@ -14,7 +14,14 @@ const HELP = `Kataster ${VERSION} – agent workflow for domain-driven discovery
 
 Usage:
   kataster init [dir]      Install the workflow into a repository (default: .)
-  kataster upgrade [dir]   Update the workflow, keep project content and local changes
+  kataster init --home [dir]
+                           Install only the tooling (skills, agents, hooks, scripts) – a home repository
+                           that works on projects in other repositories
+  kataster init --data [dir] | --repo <dir>
+                           Create only a project's data (profile, CONTEXT.md, docs/, AGENTS.md block) –
+                           its tooling is a home installation (the one found from here, or --home-dir)
+  kataster upgrade [dir]   Update the workflow, keep project content and local changes (a home
+                           installation: the tooling; a data repository: its AGENTS.md block and skeleton)
   kataster lint-story [ST-NNN|file]
                            Deterministic spec linter for stories (no LLM); empty = all stories
   kataster q <ID|command> [--json]
@@ -23,13 +30,15 @@ Usage:
   kataster export-run --session <id|file> --out <file>
                            Write one agent session (Claude Code or OpenCode) as a redacted JSON file;
                            \`kataster export-run --help\` lists its options
-  kataster doctor [dir]    Check the installation
+  kataster doctor [dir] [--repo <dir>]
+                           Check the installation; with --repo, the project data in <dir> against it
   kataster --version
   kataster --help
 
 Options:
-  --repo <dir>          q, lint-story: work on the Kataster project in <dir>, with the installation found from
-                        here (Kataster installed once in a home repository)
+  --repo <dir>          q, lint-story, doctor: work on the Kataster project in <dir>, with the installation found
+                        from here (Kataster installed once in a home repository); init --data: the project
+  --home-dir <dir>      init --data, upgrade of a data repository: the home installation (default: found from here)
   --brownfield          Existing codebase: start with /adopt (default when code is found)
   --greenfield          New project: start with /bootstrap
   --name <name>         Project name (default: directory name)
@@ -50,7 +59,7 @@ Options:
 
 function parse(argv) {
   const options = { _: [] };
-  const takesValue = new Set(["name", "ui-language", "artifacts", "backlog", "jira-project", "github-repo"]);
+  const takesValue = new Set(["name", "ui-language", "artifacts", "backlog", "jira-project", "github-repo", "home-dir"]);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (!arg.startsWith("-")) {
@@ -66,6 +75,8 @@ function parse(argv) {
     else if (arg === "--no-install") options.noInstall = true;
     else if (arg === "--yes" || arg === "-y") options.yes = true;
     else if (arg === "--dry-run") options.dryRun = true;
+    else if (arg === "--home") options.home = true;
+    else if (arg === "--data") options.data = true;
     else if (arg === "--with" || arg.startsWith("--with=")) {
       throw new Error("--with was removed in 0.3.0 – install an extra such as shadcn/ui directly in your project.");
     }
@@ -169,17 +180,64 @@ function printNotes(installer) {
   console.log("  `kataster doctor` says what does not work because of this.");
 }
 
-async function init(options) {
-  const root = resolve(options._[1] ?? ".");
-  const detection = detectProject(root);
+/** The options that describe a project – a home installation has none. */
+const PROJECT_OPTIONS = ["brownfield", "greenfield", "name", "uiLanguage", "artifacts", "backlog", "jiraProject", "githubRepo", "localReviews", "localMetrics"];
+const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+const MODE_NAMES = { project: "installation", home: "home installation (tooling only)", data: "data repository (project data only)" };
+
+/** The mode of the installation in `root` (`project` when its manifest names none), or null without one. */
+function installedMode(root) {
+  const manifest = readJson(join(root, ".claude", "install.json"));
+  if (!manifest) return null;
+  return MODES.includes(manifest.mode) ? manifest.mode : "project";
+}
+
+/**
+ * The home installation a data repository belongs to, relative to it: `--home-dir`, else the installation found from
+ * the working directory. Null when there is none (the AGENTS.md block then names no path).
+ */
+function homeOf(root, options) {
+  if (options.homeDir) {
+    const dir = resolve(options.homeDir);
+    if (!existsSync(join(dir, ROOT_LIB))) {
+      throw new Error(`--home-dir: ${dir} holds no Kataster installation that works on other repositories (missing ${ROOT_LIB}).`);
+    }
+    return relPosix(root, dir) || ".";
+  }
+  const found = findInstallRoot(process.cwd(), ROOT_LIB);
+  return found && found !== root ? relPosix(root, found) : null;
+}
+
+/** The profile a home installation installs with: its own project.json if it has one, else its package manager. */
+function homeProfile(root) {
+  return readJson(join(root, ".claude", "project.json")) ?? { stack: { packageManager: detectProject(root).packageManager } };
+}
+
+async function init(options, repo = null) {
+  if (options.home && options.data) throw new Error("--home and --data exclude each other: the tooling goes into the home repository, the data into each project.");
+  if (repo && options._[1] && resolve(options._[1]) !== repo) throw new Error("init --data: give the project either as --repo or as the directory, not both.");
+  const root = resolve(repo ?? options._[1] ?? ".");
+  const mode = options.home ? "home" : options.data ? "data" : "project";
+  if (mode === "home") {
+    const given = PROJECT_OPTIONS.filter((key) => options[key] !== undefined).map((key) => `--${kebab(key)}`);
+    if (given.length) throw new Error(`init --home installs no project – ${given.join(", ")} belong(s) to \`kataster init --data\` in the project.`);
+  }
+  if (options.homeDir && mode !== "data") throw new Error("--home-dir works with init --data (and upgrade in a data repository).");
 
   banner();
-  if (existsSync(join(root, ".claude", "install.json"))) {
-    console.log(`${root} already has a Kataster installation – running upgrade.\n`);
-    return upgrade({ ...options, _: ["upgrade", root] });
+  const existing = installedMode(root);
+  if (existing) {
+    if (mode !== "project" && existing !== mode) {
+      throw new Error(`${root} already has a Kataster ${MODE_NAMES[existing]}; init --${mode} does not change that. Run \`kataster upgrade\` to update it as it is.`);
+    }
+    console.log(`${root} already has a Kataster ${MODE_NAMES[existing]} – running upgrade.\n`);
+    return upgrade({ ...options, home: undefined, data: undefined, _: ["upgrade", root] });
   }
+  if (mode === "home") return initHome(root, options);
+  const detection = detectProject(root);
+  const data = mode === "data";
   const kind = options.brownfield ? "brownfield" : options.greenfield ? "greenfield" : detection.kind;
-  console.log(`Installing into ${root}`);
+  console.log(data ? `Creating the project data in ${root} (its tooling is a home installation)` : `Installing into ${root}`);
   console.log(`Detected: ${detection.kind}, ${detection.languages.join(", ") || "no code yet"}${
     detection.frameworks.length ? `, ${detection.frameworks.join(", ")}` : ""
   }${detection.databases.length ? `, ${detection.databases.join(", ")}` : ""}${
@@ -210,14 +268,17 @@ async function init(options) {
   });
   profile.workflow.version = VERSION;
 
-  const installer = new Installer(root, { dryRun: options.dryRun, force: options.force, log: (line) => console.log(`  ${line}`) });
+  const home = data ? homeOf(root, options) : null;
+  const installer = new Installer(root, { dryRun: options.dryRun, force: options.force, mode, home, log: (line) => console.log(`  ${line}`) });
   installer.migrateLegacy();
   // A project.json that is already there stays, so it says how this project installs.
   const effective = readJson(join(root, ".claude", "project.json")) ?? profile;
-  // The OpenCode config first: the agent files carry the rules it ends up with.
-  installer.mergeOpencodeConfig();
-  installer.copyWorkflowDirs(effective);
-  installer.mergeSettings();
+  if (!data) {
+    // The OpenCode config first: the agent files carry the rules it ends up with.
+    installer.mergeOpencodeConfig();
+    installer.copyWorkflowDirs(effective);
+    installer.mergeSettings();
+  }
   installer.mergeAgentsFile(profile);
   installer.copyDocsSkeleton(profile);
   installer.putContext(profile);
@@ -233,34 +294,95 @@ async function init(options) {
     return;
   }
 
-  if (!options.noInstall) installTooling(installer, effective);
+  if (!options.noInstall && !data) installTooling(installer, effective);
 
   printSummary(installer);
   const ignoreHint = formatToolIgnoreHint(toolIgnoreGaps(root));
   if (ignoreHint) console.log(ignoreHint);
-  nextSteps(root, profile);
+  if (data) dataNextSteps(root, profile, home);
+  else nextSteps(root, profile);
+}
+
+/** `init --home`: the tooling of today's init, no project – no profile, no docs, no CONTEXT.md. */
+async function initHome(root, options) {
+  console.log(`Installing the tooling into ${root} (home installation – the projects keep only their data)\n`);
+  const profile = homeProfile(root);
+  const installer = new Installer(root, { dryRun: options.dryRun, force: options.force, mode: "home", log: (line) => console.log(`  ${line}`) });
+  installHomeTooling(installer, profile);
+  if (options.dryRun) {
+    printNotes(installer);
+    console.log("\nDry run – nothing was written.");
+    return;
+  }
+  if (!options.noInstall) installTooling(installer, profile);
+  printSummary(installer);
+  const ignoreHint = formatToolIgnoreHint(toolIgnoreGaps(root));
+  if (ignoreHint) console.log(ignoreHint);
+  console.log(`
+Next steps:
+  1. Per project, from here: kataster init --data --repo <project dir>
+     (profile, CONTEXT.md, docs/ and an AGENTS.md block that points back here – no tooling).
+  2. Check it: kataster doctor --repo <project dir>
+  3. Open this repository in OpenCode (or Claude Code) and name the project: every Kataster script takes
+     --repo <project dir> (or KATASTER_REPO); kataster --repo <dir> q|lint-story does the same from the shell.
+`);
+}
+
+/** The steps of a home installation, the same for init and upgrade. */
+function installHomeTooling(installer, profile) {
+  installer.migrateLegacy();
+  installer.mergeOpencodeConfig();
+  installer.copyWorkflowDirs(profile);
+  installer.mergeSettings();
+  installer.mergeAgentsFile(profile);
+  installer.putClaudeMd({ name: basename(installer.root) });
+  installer.updateGitignore(profile);
+  installer.writeManifest();
+}
+
+function dataNextSteps(root, profile, home) {
+  const command = profile.kind === "brownfield" ? "/adopt" : "/bootstrap";
+  console.log(`
+Next steps:
+  1. Review ${join(root, ".claude", "project.json")} – name, stack, languages, commands.
+  2. In the home repository${home ? ` (${home} from here)` : ""}: kataster doctor --repo ${root}
+  3. Open the home repository in OpenCode (or Claude Code) and run ${command} for this project – every Kataster
+     script takes --repo ${root} (or KATASTER_REPO).
+`);
 }
 
 async function upgrade(options) {
   const root = resolve(options._[1] ?? ".");
   banner();
+  const mode = installedMode(root);
+  if (options.homeDir && mode !== "data") throw new Error("--home-dir works with init --data and upgrade in a data repository.");
   const installer = new Installer(root, {
     dryRun: options.dryRun,
     force: options.force,
     restore: options.restore,
+    home: mode === "data" && options.homeDir ? homeOf(root, options) : undefined,
     log: (line) => console.log(`  ${line}`),
   });
   if (!installer.manifest) {
     console.log(`No installation found in ${root} – running init instead.\n`);
     return init({ ...options, _: ["init", root] });
   }
+  if (installer.mode === "home") return upgradeHome(installer, options);
+  const data = installer.mode === "data";
   const profile = readJson(join(root, ".claude", "project.json")) ?? {};
+  if (data) {
+    console.log(`${root} holds only Kataster project data – its tooling is managed by the home repository${
+      installer.home ? ` ${installer.home} (from here)` : ""
+    }: run \`kataster upgrade\` there. Here only the AGENTS.md block and the docs skeleton are brought up to date.\n`);
+  }
 
   console.log(`Upgrading ${root} from ${installer.manifest.version ?? "?"} to ${VERSION}\n`);
   installer.migrateLegacy();
-  installer.mergeOpencodeConfig();
-  installer.copyWorkflowDirs(profile);
-  installer.mergeSettings();
+  if (!data) {
+    installer.mergeOpencodeConfig();
+    installer.copyWorkflowDirs(profile);
+    installer.mergeSettings();
+  }
   if (profile.name) installer.mergeAgentsFile(profile);
   installer.copyDocsSkeleton(profile);
   installer.putContext(profile);
@@ -280,9 +402,24 @@ async function upgrade(options) {
     console.log("\nDry run – nothing was written.");
     return;
   }
-  if (!options.noInstall) installTooling(installer, profile);
+  if (!options.noInstall && !data) installTooling(installer, profile);
   printSummary(installer);
   console.log("\nUpgrade complete. Project content (CONTEXT.md, docs/domain, docs/stories, ADRs) was not touched.");
+}
+
+/** `upgrade` in a home installation: the tooling only; no project, so no profile is written. */
+function upgradeHome(installer, options) {
+  console.log(`Upgrading the home installation ${installer.root} from ${installer.manifest.version ?? "?"} to ${VERSION}\n`);
+  const profile = homeProfile(installer.root);
+  installHomeTooling(installer, profile);
+  if (options.dryRun) {
+    printNotes(installer);
+    console.log("\nDry run – nothing was written.");
+    return;
+  }
+  if (!options.noInstall) installTooling(installer, profile);
+  printSummary(installer);
+  console.log("\nUpgrade complete. The projects' data was not touched – `kataster upgrade` in a data repository refreshes its AGENTS.md block.");
 }
 
 const LINT_STORY = join(".claude", "skills", "user-stories", "scripts", "lint-story.ts");
@@ -302,11 +439,14 @@ function takeRepo(argv) {
   if (!value || value.startsWith("-")) throw new Error("--repo needs a directory.");
   argv.splice(at, argv[at] === "--repo" ? 2 : 1);
   if (argv.some((a) => a === "--repo" || a.startsWith("--repo="))) throw new Error("--repo is given twice.");
-  const dir = resolve(value);
+  return resolve(value);
+}
+
+/** Refuses a `--repo` that names no Kataster project. */
+function requireProject(dir) {
   if (!existsSync(join(dir, ".claude", "project.json"))) {
-    throw new Error(`--repo: ${dir} holds no Kataster project (missing .claude/project.json) – run \`kataster init\` there first.`);
+    throw new Error(`--repo: ${dir} holds no Kataster project (missing .claude/project.json) – run \`kataster init\` (or \`kataster init --data\`) there first.`);
   }
-  return dir;
 }
 
 /** The environment of a script run on `repo`; refuses an installation that would ignore it and work on itself. */
@@ -552,159 +692,214 @@ function staleSkillLayouts(root) {
   return out;
 }
 
-function doctor(options) {
+/**
+ * Where doctor looks. `tool` holds the installation – a data repository's home, null when that is not found; `data`
+ * the project – `--repo`, else the directory itself, null in a home installation. Both are `root` without either.
+ */
+function doctorRoots(root, repo) {
+  const mode = installedMode(root);
+  const home = mode === "data" ? readJson(join(root, ".claude", "install.json"))?.home : undefined;
+  let tool = root;
+  if (mode === "data") {
+    const dir = typeof home === "string" ? resolve(root, home) : null;
+    tool = dir && existsSync(join(dir, ".claude", "install.json")) ? dir : null;
+  }
+  return { tool, data: repo ?? (mode === "home" ? null : root), home };
+}
+
+function doctor(options, repo = null) {
   const root = resolve(options._[1] ?? ".");
+  const { tool, data, home } = doctorRoots(root, repo);
+  const split = tool !== data;
   const checks = [];
   const add = (name, ok, detail = "", { warn = false } = {}) => checks.push({ name, ok, detail, warn });
+  const profile = data ? readJson(join(data, ".claude", "project.json")) : undefined;
+  // The profile the installation's files were written with: the project's, or a home installation's own.
+  const toolProfile = !tool ? undefined : !split ? profile : installedMode(tool) === "home" ? homeProfile(tool) : readJson(join(tool, ".claude", "project.json"));
 
   add("Node >= 22.18", Number(process.versions.node.split(".")[0]) > 22 || (Number(process.versions.node.split(".")[0]) === 22 && Number(process.versions.node.split(".")[1]) >= 18), process.versions.node);
-  add("Workflow installed", existsSync(join(root, ".claude", "skills")) && existsSync(join(root, ".opencode")), root);
-  const manifest = readJson(join(root, ".claude", "install.json"));
-  add("Install manifest", Boolean(manifest), manifest ? `version ${manifest.version}` : "missing – run init");
-  const leftovers = existsSync(join(root, ".laguardia")) || existsSync(join(root, ".opencode", "plugins", "laguardia"));
-  add("No leftovers from the old name", !leftovers, leftovers ? "run upgrade to migrate them" : "");
-  const retired = [
-    ".claude/agents/product-owner.md", ".claude/agents/requirements-engineer.md", ".claude/agents/lead-dev.md",
-    ".opencode/agents/product-owner.md", ".opencode/agents/requirements-engineer.md", ".opencode/agents/lead-dev.md",
-  ].filter((file) => existsSync(join(root, file)));
-  add("No retired role-play agents", retired.length === 0, retired.join(", ") || "clean");
-  const referenced = referencedDeletions(root, manifest);
-  if (manifest?.deleted?.length) {
-    add(
-      "Deleted workflow files still referenced",
-      referenced.length === 0,
-      referenced.length
-        ? `${referenced.map((r) => `${r.file} (used by ${r.by.join(", ")})`).join("; ")} – run upgrade --restore`
-        : `${manifest.deleted.length} deleted on purpose, none referenced`,
-    );
-  }
-  const profile = readJson(join(root, ".claude", "project.json"));
-  add("Project profile", Boolean(profile?.name), profile?.name ?? "missing");
-  const storyBranch = profile?.repo?.storyBranch ?? "{story}";
-  const branchOk = validStoryBranch(storyBranch);
-  add(
-    "Story branch pattern",
-    branchOk,
-    branchOk
-      ? storyBranch
-      : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
-  );
-
-  const glossary = glossaryFindings(root, profile);
-  add(
-    "Glossary files",
-    glossary.invalid.length === 0,
-    glossary.invalid.length
-      ? `glossary ${glossary.invalid.map((entry) => JSON.stringify(entry)).join(", ")} is not a path inside the repository – ${glossary.paths.join(", ")} applies`
-      : glossary.paths.join(", "),
-  );
-  if (glossary.missing.length) add("Glossary files exist", false, `${glossary.missing.join(", ")} listed in glossary but not found`, { warn: true });
-  if (glossary.unlisted.length) {
-    add(
-      "Glossary imports are listed",
-      false,
-      `CONTEXT.md imports ${glossary.unlisted.join(", ")}, which \`glossary\` in .claude/project.json does not list – the context pack and the language check do not read it; set "glossary": ${JSON.stringify([...new Set(["CONTEXT.md", ...glossary.paths, ...glossary.unlisted])])}`,
-      { warn: true },
-    );
-  }
-
-  for (const { skill, old } of staleSkillLayouts(root)) {
-    add(
-      `Skill layout of ${skill}`,
-      false,
-      `.claude/skills/${skill}/SKILL.md still has the sections from before the split (${old.join(", ")}), so a session reads those rules in two files – merge your edits into the new files next to it, or run \`kataster upgrade --force\` (a backup goes to .kataster/backup/) and make them again`,
-      { warn: true },
-    );
-  }
-
-  const agentNames = shippedAgents();
-  const agentProblems = agentSettingProblems(profile?.agents, agentNames);
-  add(
-    "Agent model and effort",
-    agentProblems.length === 0,
-    agentProblems.length
-      ? agentProblems.map((p) => `agents${p.agent ? `.${p.agent}` : ""}${p.key ? `.${p.key}` : ""}: ${p.message}`).join("; ")
-      : Object.keys(profile?.agents ?? {}).length ? "set in project.json" : "shipped values",
-  );
-  const pending = [];
-  for (const [agent, raw] of Object.entries(profile?.agents ?? {})) {
-    const file = join(root, ".claude", "agents", `${agent}.md`);
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, "utf8");
-    const settings = validSettings(raw, agent, agentNames);
-    for (const key of AGENT_KEYS) if (key in settings && frontmatterValue(text, key) !== settings[key]) pending.push(`${agent}.${key}`);
-  }
-  if (pending.length) add("Agent model and effort applied", false, `${pending.join(", ")} differ from project.json – run upgrade`, { warn: true });
-
-  const backlog = profile?.backlog ?? {};
-  const provider = backlog.provider ?? "local";
-  add("Backlog provider", ["local", "github", "jira"].includes(provider), provider);
-  if (provider === "jira") {
-    add("Backlog: Jira project", Boolean(backlog.jira?.project), backlog.jira?.project || "backlog.jira.project is missing");
-    const statuses = ["draft", "review", "ready-for-human-review", "ready", "in-progress", "done", "superseded"];
-    const missingStatuses = statuses.filter((status) => !backlog.jira?.statusMap?.[status]);
-    add("Backlog: Jira status map", missingStatuses.length === 0, missingStatuses.join(", ") || "all statuses mapped");
-    const priorities = ["must", "should", "could", "wont"];
-    const missingPriorities = priorities.filter((priority) => !backlog.jira?.priorityMap?.[priority]);
-    add("Backlog: Jira priority map", missingPriorities.length === 0, missingPriorities.join(", ") || "all priorities mapped");
-    const server = backlog.jira?.mcpServer || "mcp-atlassian";
-    const configured = [".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".opencode/opencode.jsonc"].some((file) => {
-      try {
-        return existsSync(join(root, file)) && readFileSync(join(root, file), "utf8").includes(server);
-      } catch {
-        return false;
-      }
-    });
-    add(`Backlog: MCP server '${server}'`, configured, configured ? "" : "configure mcp-atlassian in your harness");
-  }
-  if (provider === "github") {
-    const gh = spawnSync("gh", ["--version"], { encoding: "utf8" });
-    add("Backlog: GitHub CLI", gh.status === 0, gh.status === 0 ? "" : "https://cli.github.com");
-    if (gh.status === 0) {
-      const auth = spawnSync("gh", ["auth", "status"], { encoding: "utf8" });
-      add("Backlog: gh authenticated", auth.status === 0, auth.status === 0 ? "" : "gh auth login");
+  if (tool) {
+    add("Workflow installed", existsSync(join(tool, ".claude", "skills")) && existsSync(join(tool, ".opencode")), tool);
+    const manifest = readJson(join(tool, ".claude", "install.json"));
+    add("Install manifest", Boolean(manifest), manifest ? `version ${manifest.version}` : "missing – run init");
+    const leftovers = existsSync(join(tool, ".laguardia")) || existsSync(join(tool, ".opencode", "plugins", "laguardia"));
+    add("No leftovers from the old name", !leftovers, leftovers ? "run upgrade to migrate them" : "");
+    const retired = [
+      ".claude/agents/product-owner.md", ".claude/agents/requirements-engineer.md", ".claude/agents/lead-dev.md",
+      ".opencode/agents/product-owner.md", ".opencode/agents/requirements-engineer.md", ".opencode/agents/lead-dev.md",
+    ].filter((file) => existsSync(join(tool, file)));
+    add("No retired role-play agents", retired.length === 0, retired.join(", ") || "clean");
+    const referenced = referencedDeletions(tool, manifest);
+    if (manifest?.deleted?.length) {
+      add(
+        "Deleted workflow files still referenced",
+        referenced.length === 0,
+        referenced.length
+          ? `${referenced.map((r) => `${r.file} (used by ${r.by.join(", ")})`).join("; ")} – run upgrade --restore`
+          : `${manifest.deleted.length} deleted on purpose, none referenced`,
+      );
     }
-    add("Backlog: GitHub repo", true, backlog.github?.repo || "current repository");
-  }
-  add("Tooling dependencies", existsSync(join(root, ".claude", "node_modules", "yaml")), toolingCommand(root, profile));
-  for (const file of ["CONTEXT.md", "docs/domain/events.yaml", "docs/product/vision.md", "docs/stories"]) {
-    add(file, existsSync(join(root, file)), "");
-  }
-  const unprotected = adrsWithoutStatus(root);
-  add(
-    "ADR status in frontmatter",
-    unprotected.length === 0,
-    unprotected.length
-      ? `${unprotected.join(", ")} – protect-files only recognises 'status: accepted' in the frontmatter; move the status there (see ADR-FORMAT.md)`
-      : "",
-  );
-  // Advisory: a project may lint Kataster's files on purpose, so a gap is a warning, not a failed check.
-  for (const gap of toolIgnoreGaps(root)) {
-    add(`${gap.tool} ignores Kataster's files`, false, `${gap.file}: add ${gap.missing.join(", ")}`, { warn: true });
-  }
-  const events = join(root, ".claude/skills/event-storming/scripts/validate-events.ts");
-  if (existsSync(events) && existsSync(join(root, ".claude", "node_modules", "yaml"))) {
-    const r = spawnSync(process.execPath, [events], { cwd: root, encoding: "utf8" });
-    add("events.yaml valid", r.status === 0, (r.stdout + r.stderr).trim().split("\n").slice(-1)[0] ?? "");
-  } else if (existsSync(events)) {
-    add("events.yaml valid", true, "skipped – tooling dependencies missing");
-  }
-
-  for (const finding of localArtifactFindings(root, profile)) add(finding.name, false, finding.detail, { warn: true });
-
-  for (const finding of permissionFindings(root)) add(finding.name, false, finding.detail, { warn: finding.warn });
-  const stale = staleOpencodeAgents(root, profile);
-  if (stale.length) {
+  } else {
     add(
-      "OpenCode: your rules changed since the last upgrade",
+      "Home installation",
       false,
-      `${stale.length} agent file(s) still carry the old ones (${stale.map((key) => key.split("/").pop()).join(", ")}) – an agent's allow may beat your deny until \`kataster upgrade\``,
+      `${home ? `${home} (from ${root}) holds no Kataster installation` : "this data repository names no home installation"} – the tooling is not checked; run \`kataster doctor --repo ${root}\` in the home repository`,
       { warn: true },
     );
+  }
+
+  if (data) {
+    add("Project profile", Boolean(profile?.name), profile?.name ?? "missing");
+    const storyBranch = profile?.repo?.storyBranch ?? "{story}";
+    const branchOk = validStoryBranch(storyBranch);
+    add(
+      "Story branch pattern",
+      branchOk,
+      branchOk
+        ? storyBranch
+        : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
+    );
+
+    const glossary = glossaryFindings(data, profile);
+    add(
+      "Glossary files",
+      glossary.invalid.length === 0,
+      glossary.invalid.length
+        ? `glossary ${glossary.invalid.map((entry) => JSON.stringify(entry)).join(", ")} is not a path inside the repository – ${glossary.paths.join(", ")} applies`
+        : glossary.paths.join(", "),
+    );
+    if (glossary.missing.length) add("Glossary files exist", false, `${glossary.missing.join(", ")} listed in glossary but not found`, { warn: true });
+    if (glossary.unlisted.length) {
+      add(
+        "Glossary imports are listed",
+        false,
+        `CONTEXT.md imports ${glossary.unlisted.join(", ")}, which \`glossary\` in .claude/project.json does not list – the context pack and the language check do not read it; set "glossary": ${JSON.stringify([...new Set(["CONTEXT.md", ...glossary.paths, ...glossary.unlisted])])}`,
+        { warn: true },
+      );
+    }
+  } else {
+    add("Project data", true, "home installation – check a project with `kataster doctor --repo <dir>`");
+  }
+
+  if (tool) {
+    for (const { skill, old } of staleSkillLayouts(tool)) {
+      add(
+        `Skill layout of ${skill}`,
+        false,
+        `.claude/skills/${skill}/SKILL.md still has the sections from before the split (${old.join(", ")}), so a session reads those rules in two files – merge your edits into the new files next to it, or run \`kataster upgrade --force\` (a backup goes to .kataster/backup/) and make them again`,
+        { warn: true },
+      );
+    }
+
+    const agentNames = shippedAgents();
+    const agentProblems = agentSettingProblems(toolProfile?.agents, agentNames);
+    add(
+      "Agent model and effort",
+      agentProblems.length === 0,
+      agentProblems.length
+        ? agentProblems.map((p) => `agents${p.agent ? `.${p.agent}` : ""}${p.key ? `.${p.key}` : ""}: ${p.message}`).join("; ")
+        : Object.keys(toolProfile?.agents ?? {}).length ? "set in project.json" : "shipped values",
+    );
+    const pending = [];
+    for (const [agent, raw] of Object.entries(toolProfile?.agents ?? {})) {
+      const file = join(tool, ".claude", "agents", `${agent}.md`);
+      if (!existsSync(file)) continue;
+      const text = readFileSync(file, "utf8");
+      const settings = validSettings(raw, agent, agentNames);
+      for (const key of AGENT_KEYS) if (key in settings && frontmatterValue(text, key) !== settings[key]) pending.push(`${agent}.${key}`);
+    }
+    if (pending.length) add("Agent model and effort applied", false, `${pending.join(", ")} differ from project.json – run upgrade`, { warn: true });
+  }
+  // The agent files are the installation's, shared by every project it works on.
+  if (split && data && Object.keys(profile?.agents ?? {}).length) {
+    add("Agent model and effort of the project", false, "`agents` in the project's project.json does not apply – the agent files of the home installation do; set it in the home repository's .claude/project.json and run upgrade there", { warn: true });
+  }
+
+  if (data) {
+    const backlog = profile?.backlog ?? {};
+    const provider = backlog.provider ?? "local";
+    add("Backlog provider", ["local", "github", "jira"].includes(provider), provider);
+    if (provider === "jira") {
+      add("Backlog: Jira project", Boolean(backlog.jira?.project), backlog.jira?.project || "backlog.jira.project is missing");
+      const statuses = ["draft", "review", "ready-for-human-review", "ready", "in-progress", "done", "superseded"];
+      const missingStatuses = statuses.filter((status) => !backlog.jira?.statusMap?.[status]);
+      add("Backlog: Jira status map", missingStatuses.length === 0, missingStatuses.join(", ") || "all statuses mapped");
+      const priorities = ["must", "should", "could", "wont"];
+      const missingPriorities = priorities.filter((priority) => !backlog.jira?.priorityMap?.[priority]);
+      add("Backlog: Jira priority map", missingPriorities.length === 0, missingPriorities.join(", ") || "all priorities mapped");
+      const server = backlog.jira?.mcpServer || "mcp-atlassian";
+      // The harness runs in the installation; a project may carry its own .mcp.json.
+      const configured = [...new Set([tool, data].filter(Boolean))].some((dir) => [".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".opencode/opencode.jsonc"].some((file) => {
+        try {
+          return existsSync(join(dir, file)) && readFileSync(join(dir, file), "utf8").includes(server);
+        } catch {
+          return false;
+        }
+      }));
+      add(`Backlog: MCP server '${server}'`, configured, configured ? "" : "configure mcp-atlassian in your harness");
+    }
+    if (provider === "github") {
+      const gh = spawnSync("gh", ["--version"], { encoding: "utf8" });
+      add("Backlog: GitHub CLI", gh.status === 0, gh.status === 0 ? "" : "https://cli.github.com");
+      if (gh.status === 0) {
+        const auth = spawnSync("gh", ["auth", "status"], { encoding: "utf8" });
+        add("Backlog: gh authenticated", auth.status === 0, auth.status === 0 ? "" : "gh auth login");
+      }
+      add("Backlog: GitHub repo", true, backlog.github?.repo || "current repository");
+    }
+  }
+  if (tool) add("Tooling dependencies", existsSync(join(tool, ".claude", "node_modules", "yaml")), toolingCommand(tool, toolProfile));
+  if (data) {
+    for (const file of ["CONTEXT.md", "docs/domain/events.yaml", "docs/product/vision.md", "docs/stories"]) {
+      add(file, existsSync(join(data, file)), "");
+    }
+    const unprotected = adrsWithoutStatus(data);
+    add(
+      "ADR status in frontmatter",
+      unprotected.length === 0,
+      unprotected.length
+        ? `${unprotected.join(", ")} – protect-files only recognises 'status: accepted' in the frontmatter; move the status there (see ADR-FORMAT.md)`
+        : "",
+    );
+  }
+  // Advisory: a project may lint Kataster's files on purpose, so a gap is a warning, not a failed check.
+  for (const dir of [...new Set([tool, data].filter(Boolean))]) {
+    for (const gap of toolIgnoreGaps(dir)) {
+      add(`${gap.tool} ignores Kataster's files${split ? ` (${dir === tool ? "installation" : "project"})` : ""}`, false, `${gap.file}: add ${gap.missing.join(", ")}`, { warn: true });
+    }
+  }
+  if (tool && data) {
+    const events = join(tool, ".claude/skills/event-storming/scripts/validate-events.ts");
+    if (existsSync(events) && existsSync(join(tool, ".claude", "node_modules", "yaml"))) {
+      if (split && !existsSync(join(tool, ROOT_LIB))) {
+        add("events.yaml valid", true, `skipped – the installation predates --repo (missing ${ROOT_LIB}), run upgrade there`);
+      } else {
+        const env = split ? { ...process.env, KATASTER_REPO: data } : process.env;
+        const r = spawnSync(process.execPath, [events], { cwd: tool, encoding: "utf8", env });
+        add("events.yaml valid", r.status === 0, (r.stdout + r.stderr).trim().split("\n").slice(-1)[0] ?? "");
+      }
+    } else if (existsSync(events)) {
+      add("events.yaml valid", true, "skipped – tooling dependencies missing");
+    }
+  }
+
+  if (data) for (const finding of localArtifactFindings(data, profile)) add(finding.name, false, finding.detail, { warn: true });
+
+  if (tool) {
+    for (const finding of permissionFindings(tool)) add(finding.name, false, finding.detail, { warn: finding.warn });
+    const stale = staleOpencodeAgents(tool, toolProfile);
+    if (stale.length) {
+      add(
+        "OpenCode: your rules changed since the last upgrade",
+        false,
+        `${stale.length} agent file(s) still carry the old ones (${stale.map((key) => key.split("/").pop()).join(", ")}) – an agent's allow may beat your deny until \`kataster upgrade\``,
+        { warn: true },
+      );
+    }
   }
 
   banner();
-  console.log(`Doctor – ${root}\n`);
+  console.log(split ? `Doctor – installation ${tool ?? "not found"}, project ${data ?? "none"}\n` : `Doctor – ${root}\n`);
   for (const check of checks) {
     const mark = check.ok ? "✓" : check.warn ? "!" : "✗";
     console.log(`  ${mark} ${check.name}${check.detail ? `  (${check.detail})` : ""}`);
@@ -725,7 +920,10 @@ export async function main(argv) {
     throw new Error("export-run has a --repo of its own (the repository the session committed to) – write it after export-run.");
   }
   // `q` parses its own arguments (`--status` and `--find` are no installer options).
-  if (argv[0] === "q") return query(argv.slice(1), repo);
+  if (argv[0] === "q") {
+    if (repo) requireProject(repo);
+    return query(argv.slice(1), repo);
+  }
   const options = parse(argv);
   if (options.help || argv.length === 0) {
     console.log(HELP);
@@ -736,12 +934,14 @@ export async function main(argv) {
     return;
   }
   const command = options._[0];
-  if (repo && command !== "lint-story") {
-    throw new Error(`--repo works with q and lint-story; ${command} takes the directory as its argument.`);
+  if (repo && !(command === "lint-story" || command === "doctor" || (command === "init" && options.data))) {
+    throw new Error(`--repo works with q, lint-story, doctor and init --data; ${command} takes the directory as its argument.`);
   }
-  if (command === "init") return init(options);
+  if (repo && command !== "init") requireProject(repo);
+  if ((options.home || options.data) && command !== "init") throw new Error(`--home and --data work with init; ${command} reads the mode from the installation.`);
+  if (command === "init") return init(options, repo);
   if (command === "upgrade") return upgrade(options);
   if (command === "lint-story") return lintStory(options, repo);
-  if (command === "doctor") return doctor(options);
+  if (command === "doctor") return doctor(options, repo);
   throw new Error(`Unknown command '${command}'. Try --help.`);
 }

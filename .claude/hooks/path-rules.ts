@@ -12,7 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import { globToRegExp, validateRules } from "../lib/architecture.ts";
+import { matchingRules } from "../lib/architecture.ts";
 import { ROOT } from "../lib/repo.ts";
 
 interface Entry {
@@ -40,14 +40,7 @@ const files = raw
   .filter((p): p is string => p !== undefined);
 if (!files.length) fail();
 
-const { rules } = validateRules(root);
-const matched: Entry[] = [];
-for (const rule of rules) {
-  if (!rule.paths.some((glob) => files.some((file) => globToRegExp(glob).test(file)))) continue;
-  const key = rule.path.replace(/^\.claude\/rules\//, "").replace(/\.md$/, "").replaceAll("/", "-");
-  const scope = `Applies to ${rule.paths.map((p) => `\`${p}\``).join(", ")}.`;
-  matched.push({ key, value: `${scope}\n\n${rule.body}` });
-}
+const matched: Entry[] = matchingRules(root, files).map(({ key, value }) => ({ key, value }));
 
 process.stdout.write(JSON.stringify({ rules: matched }));
 process.exit(0);

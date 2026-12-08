@@ -10,6 +10,11 @@ explicit opt-in for Phase 6; without it the adoption records the gap but creates
 kebab-case slug for the slice; the report of each adoption is its own file, `docs/domain/adoption/<YYYY-MM-DD>-<slug>.md`
 (below: *the report*).
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call, read and write project files below that path, run
+`git -C <path>`, and name the path to every subagent.
+
 ## Preconditions
 
 1. Read `.claude/project.json`. If it is missing, tell the user to run `npx kataster init` first and stop.
@@ -343,12 +348,11 @@ checks created, gap candidates (and stories only if requested), ADRs proposed. T
 - **Slice by concept, not by package.** In a layered repository a domain runs through `api/`, `services/` and
   `repositories/`. Use the concept clusters and the resolver; never treat a generic `services`/`utils` package as
   a domain just because it has a manifest.
-- **Adopt in slices.** One concept or domain plus at most one shared library. Never the whole monorepo in one pass.
 - **The root `AGENTS.md` stays free of domain.** Structure, commands, hard conventions and links only.
 - **Package docs are short and on demand.** `<package>/AGENTS.md` + `<package>/CLAUDE.md`, under ~80 lines.
 - **Directory docs before glob rules.** `.claude/rules/` is for patterns a directory cannot express. Both
   harnesses see the same file: Claude Code scopes it natively by `paths:`, OpenCode's plugin attaches it when a
-  matching file is read or written. Directory-scoped rules still belong in `<dir>/AGENTS.md`.
+  matching file is read or written.
 - **No backlog by default.** Adoption produces the model and a gap register; stories are an explicit second step
   (`--stories`) after the user has prioritised.
 - **Checks are green on day one.** Baseline existing violations, ratchet new ones; no red hook.

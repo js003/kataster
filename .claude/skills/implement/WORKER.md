@@ -14,6 +14,8 @@ build it on the story branch up to a green verify and end with a **report**; you
 
 You start no subagent, task or child session – reviewers and `ux-designer` are the orchestrator's, also where the
 harness would let you. `--fast` works as in the manual mode; `--prototype` is a user's verdict: report `blocked`.
+`--repo <path>` in your task is the project's path: *Another repository* in `SKILL.md` applies with it, `worker.ts`
+calls included.
 
 ## 1. Start the pass
 

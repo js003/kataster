@@ -27,6 +27,10 @@ Domain language (the glossary in `CONTEXT.md`), bounded contexts, aggregates and
         └── events.yaml
 ```
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call and read and write the files of this tree below that path.
+
 `docs/domain/context-map.md` is the target; `context-map.as-is.md` is the snapshot recovered by `/adopt`. Do not
 write the as-is map from an architecture session – a target decision belongs in the target map.
 

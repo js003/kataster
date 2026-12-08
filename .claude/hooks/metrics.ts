@@ -14,6 +14,9 @@
  *   SessionEnd          finalises this session's metrics (entries not written yet, open phases, the unassigned pot).
  *   SessionStart        finalises earlier sessions that ended without SessionEnd (crash, closed terminal).
  *
+ * In a home repository the state is the installation's for every project; the entries go to the project each marker
+ * names (lib/metrics.ts), so these hooks need no project of their own.
+ *
  * Never blocks and never fails the tool call: every error is swallowed (set KATASTER_METRICS_DEBUG=1 to see it).
  * The PreToolUse path imports only the quote-aware command splitter, so it stays fast and works before
  * `npm install --prefix .claude`.
@@ -36,8 +39,9 @@ const debug = (e: unknown): void => {
   if (process.env.KATASTER_METRICS_DEBUG) process.stderr.write(`[metrics] ${e instanceof Error ? e.stack : String(e)}\n`);
 };
 const quote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
-const MARK_RE = /(story-metrics\.ts['"]?\s+mark)(?=\s)/g;
-const RUN_RE = /(?:^|\s)\S*story-metrics\.ts\s+mark(?:\s|$)/;
+// `--repo <path>` may stand between the script and `mark` (a project of a home repository).
+const MARK_RE = /(story-metrics\.ts['"]?(?:\s+--repo(?:=|\s+)(?:'[^']*'|"[^"]*"|[^\s'";&|]+))?\s+mark)(?=\s)/g;
+const RUN_RE = /(?:^|\s)\S*story-metrics\.ts(?:\s+--repo(?:=\S+|\s+\S+))?\s+mark(?:\s|$)/;
 
 /**
  * The command with the caller's identity inserted after every `mark`; null when there is nothing to do. Only a mark
@@ -59,10 +63,11 @@ function rewriteMark(command: string, payload: Record<string, any>): string | nu
   return command.replace(MARK_RE, (m) => `${m} ${flags.join(" ")}`);
 }
 
+// `--repo <dir>` / `--repo=<dir>` (a home installation) may stand between the script and its subcommand.
 const CALLER_RE =
-  /((?:(?:worker|adopt-draft)\.ts['"]?\s+(?:start|report))|(?:marathon-state\.ts['"]?\s+(?:start-run|claim|review|result|escalate|release|resume|finish|status|summary))|(?:adopt-(?:state|questions)\.ts['"]?\s+[a-z][a-z-]*))(?=\s|$)/g;
+  /((?:(?:worker|adopt-draft)\.ts['"]?(?:\s+--repo(?:=|\s+)(?:'[^']*'|"[^"]*"|[^\s'";&|]+))?\s+(?:start|report))|(?:marathon-state\.ts['"]?(?:\s+--repo(?:=|\s+)(?:'[^']*'|"[^"]*"|[^\s'";&|]+))?\s+(?:start-run|claim|review|result|escalate|release|resume|finish|status|summary))|(?:adopt-(?:state|questions)\.ts['"]?(?:\s+--repo(?:=|\s+)(?:'[^']*'|"[^"]*"|[^\s'";&|]+))?\s+[a-z][a-z-]*))(?=\s|$)/g;
 const CALLER_RUN_RE =
-  /(?:^|\s)\S*(?:(?:worker|adopt-draft)\.ts\s+(?:start|report)|marathon-state\.ts\s+[a-z-]+|adopt-(?:state|questions)\.ts\s+[a-z][a-z-]*)(?:\s|$)/;
+  /(?:^|\s)\S*(?:(?:worker|adopt-draft)\.ts(?:\s+--repo(?:=\S+|\s+\S+))?\s+(?:start|report)|marathon-state\.ts(?:\s+--repo(?:=\S+|\s+\S+))?\s+[a-z-]+|adopt-(?:state|questions)\.ts(?:\s+--repo(?:=\S+|\s+\S+))?\s+[a-z][a-z-]*)(?:\s|$)/;
 
 /**
  * The command with `--caller` after every subcommand of a run's scripts that really runs; null when there is nothing to

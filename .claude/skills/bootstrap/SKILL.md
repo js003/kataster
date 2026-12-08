@@ -12,6 +12,11 @@ Technology comes after the domain, never before it.
 
 Idea: the arguments from the invocation (empty → ask the user for one sentence first).
 
+**Another repository.** When the project lives in another repository than this session's (Kataster installed in a
+home repository), get its path the way this repository's `AGENTS.md` says – never guess it, ask when unclear. Add
+`--repo <path>` to every `node .claude/skills/…` call, read and write project files below that path, and name the
+path to every subagent.
+
 ## Preconditions
 
 1. Read `.claude/project.json`. If it is missing, tell the user to run `npx kataster init` first and stop.

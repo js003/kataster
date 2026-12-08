@@ -13,10 +13,14 @@
  *       metrics file. Whoever started the reviewer records it (a marathon run does it through marathon-state.ts).
  *   report [--story ST-NNN] [--feature <slug>] [--since YYYY-MM-DD] [--json]
  *       Tables per story, feature and size; cost from metrics.prices in .claude/project.json.
+ *
+ * `--repo <path>` (before or after the command) works on another project from a home repository: the markers stay in
+ * the installation's `.claude/state/metrics/` with the project named in them, the entries and the report are the
+ * project's (lib/metrics.ts).
  */
 import type { Harness, Marker } from "../../../lib/metrics.ts";
 import type { ReviewVerdict } from "../../../lib/metrics.ts";
-import { appendMarker, appendReview, collectPass, collectRuns, HARNESSES, isPhase, isStoryTarget, normalizeTarget, PHASES, REVIEW_VERDICTS, SEVERITIES, stateDir } from "../../../lib/metrics.ts";
+import { appendMarker, appendReview, collectPass, collectRuns, HARNESSES, isPhase, isStoryTarget, markerProject, normalizeTarget, PHASES, REVIEW_VERDICTS, SEVERITIES, stateDir } from "../../../lib/metrics.ts";
 import { collector } from "../../../lib/metrics-adapters.ts";
 import { ROOT } from "../../../lib/config.ts";
 
@@ -87,6 +91,8 @@ if (command === "mark") {
     root: ROOT,
   };
   if (opts.has("--transcript")) marker.transcript = opts.get("--transcript");
+  const project = markerProject();
+  if (project) marker.project = project;
   const dir = stateDir();
   appendMarker(marker, dir);
   if (edge === "start") {

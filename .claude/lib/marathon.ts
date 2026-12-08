@@ -13,11 +13,11 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { changedPaths, gitRaw, isMetricsPath } from "./git.ts";
-import { type KeptReport, type Lease, LEASE_FILE, readLease, reportFile, REPORTS_DIR } from "./lease.ts";
+import { type KeptReport, type Lease, LEASE_FILE, PROJECTS_FILE, projectsWith, readLease, readProjects, reportFile, REPORTS_DIR } from "./lease.ts";
 import { describeHit, suspectHits, taggedHits } from "./merge-blockers.ts";
 import type { Entry, MetricsFile, ReviewRecord, ReviewVerdict } from "./metrics.ts";
 import { REVIEW_VERDICTS, totalTokens } from "./metrics.ts";
@@ -162,6 +162,23 @@ export function withStateLock<T>(path: string, fn: () => T, opts: LockOptions = 
   }
 }
 
+/**
+ * A git command a script prints for the caller to run, aimed at the project: as it is when Kataster is installed in
+ * the project, `git -C <project>` from a home installation – the caller's shell is in the home repository there.
+ * Every `git` that starts a command (at the start, after `&&`, `||` or `;`) is aimed.
+ */
+export function inProject(command: string, root = d.ROOT): string {
+  if (root === d.TOOL_ROOT) return command;
+  const dir = /^[\w./@:+-]+$/.test(root) ? root : `'${root.replaceAll("'", "'\\''")}'`;
+  return command.replace(/(^|&&\s*|\|\|\s*|;\s*)git (?!-C )/g, `$1git -C ${dir} `);
+}
+
+/** A file a caller hands over (`--details`): as given from the working directory, else in the project. */
+export function inputFile(source: string, root = d.ROOT): string {
+  if (isAbsolute(source) || existsSync(source)) return source;
+  return join(root, source);
+}
+
 /** Atomic JSON write: a temp file in the same directory, then a rename. */
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -172,11 +189,25 @@ export function writeJson(path: string, value: unknown): void {
 
 /** Reads, changes and writes the lease under its own lock (always taken after the state's lock, never before). */
 export function updateLease(change: (lease: Lease | null) => Lease, path = LEASE_FILE, opts: LockOptions = {}): Lease {
-  return withStateLock(path, () => {
+  const lease = withStateLock(path, () => {
     const next = change(readLease(path));
     writeJson(path, next);
     return next;
   }, opts);
+  registerProject();
+  return lease;
+}
+
+/**
+ * A home installation lists the project it took a lease in (`PROJECTS_FILE`), so `marathon-guard.ts` finds the run
+ * from a tool call that names no path. Installed into the project itself there is nothing to list.
+ */
+export function registerProject(root = d.ROOT, file = PROJECTS_FILE): void {
+  if (root === d.TOOL_ROOT) return;
+  withStateLock(file, () => {
+    const next = projectsWith(readProjects(file), root);
+    if (next) writeJson(file, { version: 1, projects: next });
+  }, { owner: "the lease of another project" });
 }
 
 /** Keeps a worker's report for the run: a resumed orchestrator reads it instead of starting another pass. */
@@ -464,7 +495,7 @@ export function mergeErrors(state: e.MarathonState, id: string, claim: e.Maratho
   const branch = state.integrationBranch;
   if (f.current !== branch) errs.push(`the checkout is on '${f.current ?? "?"}', not on the integration branch '${branch}'`);
   if (!f.branchExists) errs.push(`the story branch '${claim.branch}' does not exist`);
-  else if (!f.branchMerged) errs.push(`'${claim.branch}' is not merged into '${branch}' – git merge --no-ff ${claim.branch}`);
+  else if (!f.branchMerged) errs.push(`'${claim.branch}' is not merged into '${branch}' – ${inProject(`git merge --no-ff ${claim.branch}`)}`);
   if (!f.verify || f.verify.branch !== branch) errs.push(`verify.ts has not run on '${branch}' after the merge`);
   else if (!f.verify.ok) errs.push(`verify.ts is red on '${branch}' (${f.verify.failed.join(", ")}) – record \`result ${id} failed\`; the run stops`);
   else if (f.verify.dirty || !f.verifyCoversMerge) errs.push(`the last verify.ts run on '${branch}' was before the merge of '${claim.branch}' or on uncommitted code – run it again`);

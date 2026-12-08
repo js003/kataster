@@ -161,9 +161,9 @@ test("kataster --repo: q and lint-story run the installation found from here on 
   assert.equal(q.status, 0, q.stderr);
   assert.match(q.stdout, /BC-Order – Order/);
   assert.equal(run("lint-story", "--repo", "../repo-a", "ST-001").status, 0);
-  const doctor = run("doctor", "--repo", "../repo-a");
-  assert.equal(doctor.status, 1);
-  assert.match(doctor.stderr, /--repo works with q and lint-story/);
+  const upgrade = run("upgrade", "--repo", "../repo-a");
+  assert.equal(upgrade.status, 1);
+  assert.match(upgrade.stderr, /--repo works with q, lint-story, doctor and init --data/);
   assert.match(run("--repo", "../repo-a", "export-run").stderr, /export-run has a --repo of its own/);
   assert.match(run("q", "--repo", "../missing", "BC-Order").stderr, /holds no Kataster project/);
 });

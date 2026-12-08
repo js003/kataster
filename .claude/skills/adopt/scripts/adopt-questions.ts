@@ -209,7 +209,7 @@ function parkRevision(state: a.AdoptRunState, slug: string): string {
   return a.parkSteps({
     branch: state.branch, parked, current: state.branch, dirty: all.filter((path) => path !== document), exists: false,
     message: `adopt ${slug}: refused revision`, ...(all.includes(document) ? { keep: document } : {}),
-  }).join(" && ");
+  }).map((step) => m.inProject(step)).join(" && ");
 }
 
 // --------------------------------------------------------------------------
@@ -268,7 +268,7 @@ function merge(slug: string, revise: boolean): void {
       const parked = a.parkedBranch(state.branch, slug);
       const park = a.parkSteps({
         branch: state.branch, parked, current: state.branch, dirty: m.dirtyPaths(), exists: m.branchExists(parked), message: `adopt ${slug}: failed draft`,
-      }).join(" && ");
+      }).map((step) => m.inProject(step)).join(" && ");
       return `\nA draft that cannot be repaired is ${park ? "parked and " : ""}recorded as failed:\n${park ? `  ${park}\n` : ""}` +
         `  ${STATE_SCRIPT} slice ${slug} failed --reason "<why>"`;
     };
@@ -323,7 +323,7 @@ function merge(slug: string, revise: boolean): void {
   if (ripple?.recheck.length) say("RECHECK", ripple.recheck.join(", "));
   for (const warning of warnings) say("WARNING", warning);
   say("WRITTEN", `${a.questionsPath(store.run)} and .md`);
-  say("NEXT", `git add -A && git commit -m "adopt ${slug}: ${revise ? "revision" : "draft"}"`);
+  say("NEXT", m.inProject(`git add -A && git commit -m "adopt ${slug}: ${revise ? "revision" : "draft"}"`));
   say("THEN", revise ? `\`${SCRIPT} revise-next\`` : drafted);
 }
 
@@ -432,7 +432,7 @@ function sync(): void {
   const apply = applyStep(store);
   if (apply) say("NEXT", apply);
   else if (changed) {
-    say("NEXT", `git add -A && git commit -m "adopt answers: sync"`);
+    say("NEXT", m.inProject(`git add -A && git commit -m "adopt answers: sync"`));
     say("THEN", `\`${SCRIPT} revise-next\``);
   } else say("NEXT", `\`${SCRIPT} revise-next\``);
 }
@@ -474,7 +474,7 @@ function applied(ids: string[], also: q.Elements): void {
     if (other.length) usage(`Several at once only when all accept the recommendation – apply ${other.join(", ")} alone.`);
     if (also.ids.length || also.terms.length) usage("--also belongs to one answer.");
   }
-  const commit = `git add -A && git commit -m "adopt answers: ${ids.join(", ")}"`;
+  const commit = m.inProject(`git add -A && git commit -m "adopt answers: ${ids.join(", ")}"`);
 
   const result = update<Applied | null>((state) => {
     answering(state);
@@ -492,7 +492,7 @@ function applied(ids: string[], also: q.Elements): void {
     if (loose.length) {
       throw new m.MarathonError(
         `${loose.join(", ")} applied and not committed – commit first, so that what changes next is the next answer's own:\n` +
-          `  git add -A && git commit -m "adopt answers: ${loose.join(", ")}"`,
+          `  ${m.inProject(`git add -A && git commit -m "adopt answers: ${loose.join(", ")}"`)}`,
       );
     }
 
@@ -631,7 +631,7 @@ function reviseSkip(slug: string, reason: string): void {
     if (dirty.length) {
       const named = `${dirty.slice(0, 5).join(", ")}${dirty.length > 5 ? ", …" : ""}`;
       if (dirty.includes(a.questionsPath(state.run))) {
-        throw new m.MarathonError(`Answers are recorded and not committed (${named}) – commit them first: git add -A && git commit -m "adopt answers: sync"`);
+        throw new m.MarathonError(`Answers are recorded and not committed (${named}) – commit them first: ${m.inProject(`git add -A && git commit -m "adopt answers: sync"`)}`);
       }
       if (!open) {
         throw new m.MarathonError(`The tree holds changes no revision of ${slug} made (${named}) – \`${SCRIPT} revise-next\` says how it goes on.`);
@@ -644,7 +644,7 @@ function reviseSkip(slug: string, reason: string): void {
   });
   say("SKIPPED", out.already ? `${slug} – set aside already` : `${slug} – ${oneLine(reason)}; it stays drafted, the next pass of the answers tries it again`);
   if (!out.already || m.dirtyPaths().length) {
-    say("NEXT", `git add -A && git commit -m "adopt ${slug}: revision set aside"`);
+    say("NEXT", m.inProject(`git add -A && git commit -m "adopt ${slug}: revision set aside"`));
     say("THEN", `\`${SCRIPT} revise-next\``);
   } else say("NEXT", `\`${SCRIPT} revise-next\``);
 }
@@ -778,7 +778,7 @@ function adopted(slug: string): void {
     return { state, out: { store: save(state, next, model).store, already: false, report } };
   });
   say("ADOPTED", out.already ? `${slug} – recorded already` : `${slug} – ${out.report}`);
-  say("NEXT", `git add -A && git commit -m "adopt ${slug}: adopted"`);
+  say("NEXT", m.inProject(`git add -A && git commit -m "adopt ${slug}: adopted"`));
   sayFinishing(out.store, d.loadEventsModel(), "THEN");
 }
 
