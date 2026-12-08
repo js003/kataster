@@ -13,7 +13,7 @@
  * and are checked with the small built-in validator in json-schema.ts.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml, YAMLError } from "yaml";
 import {
   invalidSentencePatterns,
@@ -158,7 +158,11 @@ export function realPath(p: string): string {
   try {
     return realpathSync(p);
   } catch {
-    return resolve(p);
+    // A file that does not exist yet (a Write): resolve the nearest existing parent, so a symlinked temp or home
+    // directory (macOS: /var → /private/var) still compares equal to the real ROOT.
+    const abs = resolve(p);
+    const parent = dirname(abs);
+    return parent === abs ? abs : join(realPath(parent), basename(abs));
   }
 }
 

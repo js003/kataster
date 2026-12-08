@@ -59,9 +59,15 @@ export const input: HookInput | null = read();
 
 const fp: unknown = input?.tool_input?.file_path ?? input?.tool_input?.notebook_path;
 
-/** The absolute path of the file in the payload; null when the tool call names none. */
+/**
+ * The absolute path of the file in the payload, symlinks resolved like `ROOT` (whose `import.meta.dirname` is a real
+ * path – macOS: /var → /private/var), so a path relative to the project never starts with `..`; null when the tool
+ * call names none.
+ */
 export const filePath: string | null =
-  typeof fp === "string" && fp ? (isAbsolute(fp) ? fp : join(typeof input?.cwd === "string" && input.cwd ? input.cwd : TOOL_ROOT, fp)) : null;
+  typeof fp === "string" && fp
+    ? real(isAbsolute(fp) ? fp : join(typeof input?.cwd === "string" && input.cwd ? input.cwd : TOOL_ROOT, fp))
+    : null;
 
 /** The project of `filePath`: the installation, another Kataster repository, or null (none – stay silent). */
 export const project: string | null = filePath ? projectDir(dirname(filePath)) : TOOL_ROOT;
